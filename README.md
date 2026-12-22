@@ -82,7 +82,17 @@ DummyLauncher used to be called ProtonHook. The first time it starts, it moves y
 
 Older versions didn't pass the game's prefix to `umu-run`, so games shared one prefix per store, such as `~/Games/egs` or `~/Games/none`. Each game now gets its own, which starts empty. Saves without cloud sync are still in the old folder, under `drive_c/users/`; copy them into the game's new prefix after its first launch. Windows clients may need installing again.
 
-## AppImage
+## Download
+Get the AppImage from the [latest release](https://github.com/crashedpixels/DummyLauncher/releases/latest), then make it executable and run it:
+```bash
+chmod +x DummyLauncher-x86_64.AppImage
+./DummyLauncher-x86_64.AppImage
+```
+
+## Making a release
+On GitHub, open **Releases > Draft a new release**, create a tag such as `v1.0.0` and publish it. GitHub builds the AppImages and adds them to the release a few minutes later. Pushing a `v*` tag does the same.
+
+## Building the AppImage
 ```bash
 ./build_appimage.sh
 ./DummyLauncher-x86_64.AppImage              # the app

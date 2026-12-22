@@ -1,0 +1,47 @@
+# Tests and builds every push. For a version tag such as v1.0.0, it also puts
+# the AppImages on that release, creating the release if there isn't one yet.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write # to create releases
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Test
+        run: python3 dummylauncher.py --selftest
+
+      - name: Build
+        run: |
+          ./build_appimage.sh
+          ARCH=aarch64 ./build_appimage.sh
+          sha256sum DummyLauncher-*.AppImage | tee SHA256SUMS
+
+      - name: Check that the AppImage runs
+        run: HOME="$(mktemp -d)" ./DummyLauncher-x86_64.AppImage --appimage-extract-and-run --cli list
+
+      - name: Add to the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            options=(--verify-tag --generate-notes)
+            [[ "$TAG" == *-* ]] && options+=(--prerelease) # such as v1.0.0-beta1
+            gh release create "$TAG" "${options[@]}"
+          fi
+          gh release upload "$TAG" DummyLauncher-*.AppImage SHA256SUMS --clobber

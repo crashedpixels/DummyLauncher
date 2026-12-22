@@ -2,3 +2,4 @@ __pycache__/
 build_appimage/
 *.AppImage
 *.zip
+SHA256SUMS
