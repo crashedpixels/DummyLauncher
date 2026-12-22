@@ -75,7 +75,10 @@ cat > "${APPDIR}/${APP_ID}.svg" <<'EOF'
 </svg>
 EOF
 cp "${APPDIR}/${APP_ID}.svg" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
-ln -sf "${APP_ID}.svg" "${APPDIR}/.DirIcon"
+# .DirIcon has to be a PNG; draw it with the app's own icon code.
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="${SCRIPT_DIR}" python3 -c \
+  'import sys, dummylauncher_steam as s; sys.stdout.buffer.write(s.make_placeholder("_icon", "DummyLauncher"))' \
+  > "${APPDIR}/.DirIcon"
 
 # AppRun entrypoint (uses the system python3; DummyLauncher is stdlib-only).
 # "--cli ..." runs the command-line tool; exported game shortcuts use it.
