@@ -55,7 +55,7 @@ Sign in under **Stores**. The store's own page opens in a window, and DummyLaunc
 | Ubisoft Connect, EA, Battle.net | Yes | In the store's own Windows app, which DummyLauncher sets up |
 | Rockstar, Riot, Paradox | No, they offer no way to list them | In the store's own Windows app |
 
-Epic is the exception: its bot check refuses sign-in windows inside other apps, so you sign in with your web browser and copy the text it shows. DummyLauncher picks it up from the clipboard.
+Epic's bot check is stricter than most, so its sign-in window uses a second browser engine, WebKitGTK, which is included. If Epic still refuses it, the window offers to sign in with your web browser instead.
 
 To delete a game, use **⋯ > Uninstall**. Its saves and settings are kept unless you tick the box. Games you added yourself can only be removed from the library; their files stay.
 
@@ -83,8 +83,9 @@ Optional: if you prefer SteamGridDB's community art, add a free key under **Sett
 The AppImage needs no other software. It includes these open-source tools:
 - [legendary](https://github.com/derrod/legendary) (Epic), [gogdl](https://github.com/Heroic-Games-Launcher/heroic-gogdl) (GOG) and [nile](https://github.com/imLinguin/nile) (Amazon)
 - [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher), which runs games with their fixes. It downloads Proton the first time you play a game, unless you already have GE-Proton or Steam's Proton.
+- [WebKitGTK](https://webkitgtk.org), which shows Epic's sign-in page
 
-From source, install those four yourself. To use a different copy, set its path under `binaries` in `config.json`.
+From source, install the first four yourself; Epic sign-in then uses your web browser. To use a different copy, set its path under `binaries` in `config.json`.
 
 ## Where things are
 | What | Where |

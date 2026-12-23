@@ -167,15 +167,17 @@ def quote_cmd(cmd: List[str]) -> str:
     return " ".join(shlex.quote(c) for c in cmd)
 
 
+def certificates() -> Optional[str]:
+    """This distribution's file of trusted certificates."""
+    return next((path for path in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                                   "/etc/ssl/ca-bundle.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem") if os.path.isfile(path)), None)
+
+
 def tls_context() -> ssl.SSLContext:
     """The AppImage's own Python doesn't know where every distribution keeps its certificates."""
     context = ssl.create_default_context()
-    if not context.cert_store_stats()["x509_ca"]:
-        for path in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-                     "/etc/ssl/ca-bundle.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"):
-            if os.path.isfile(path):
-                context.load_verify_locations(path)
-                break
+    if not context.cert_store_stats()["x509_ca"] and certificates():
+        context.load_verify_locations(certificates())
     return context
 
 

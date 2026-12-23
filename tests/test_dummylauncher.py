@@ -99,6 +99,26 @@ class Base(unittest.TestCase):
         return core.load_library()["none:Portal"]
 
 
+class EpicSignInWindow(Base):
+    def test_page_tries_the_window_then_the_browser(self):
+        with mock.patch.object(accounts, "_tool", return_value="legendary"):
+            page = accounts.epic_page({})
+        self.assertEqual(len(page.webkit), 2)
+        for url, _agent in page.webkit:
+            self.assertTrue(url.startswith("https://www.epicgames.com/id/login?"))
+        self.assertTrue(page.copied)
+
+    def test_answers_are_recognised(self):
+        code = "0123456789abcdef0123456789abcdef"
+        for answer in (f"https://localhost/launcher/authorized?code={code}", '{"authorizationCode":"%s","sid":null}' % code, code):
+            found = re.search(accounts.EPIC_CODE, answer)
+            self.assertEqual(next(filter(None, found.groups())), code)
+
+    def test_account_needing_attention_is_explained(self):
+        with self.assertRaisesRegex(RuntimeError, "on your account first"):
+            accounts.epic_finish('{"errorCode":"errors.com.epicgames.oauth.corrective_action_required"}', {})
+
+
 class MatchingTests(Base):
     def score(self, a, b):
         return core.title_similarity(a, b)

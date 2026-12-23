@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 import dummylauncher_art as art
 import dummylauncher_core as core
@@ -40,6 +40,7 @@ class SignInPage:
     hint: str = ""
     paste: str = ""  # label for a box where the user can paste the value instead
     copied: str = ""  # sign in with the user's web browser instead; matches the text they copy from it
+    webkit: Tuple[Tuple[str, str], ...] = ()  # (address, user agent) pairs to try in the separate sign-in window first
 
 
 class Browser:
@@ -140,6 +141,7 @@ def _list(value: Any) -> List[Any]:
 # ---------------------------------------------------------------------------
 
 EPIC_REDIRECT = "https://www.epicgames.com/id/api/redirect"
+EPIC_BLOCKED = "corrective_action_required"  # such as new terms to accept, or an email address to confirm
 EPIC_CODE = r'[?&]code=([0-9A-Za-z]+)|"?authorizationCode"?\s*:?\s*"([0-9A-Za-z]+)"|^\W*([0-9a-f]{32})\W*$'
 EPIC_CLIENT = "34a02cf8f4414e29b15921876da36f9a"  # Epic's own launcher; the one legendary signs in as
 
@@ -147,19 +149,27 @@ EPIC_CLIENT = "34a02cf8f4414e29b15921876da36f9a"  # Epic's own launcher; the one
 def epic_page(cfg: Dict) -> SignInPage:
     _tool("legendary", cfg)
     back = urllib.parse.quote(f"{EPIC_REDIRECT}?clientId={EPIC_CLIENT}&responseType=code", safe="")
-    # Epic's bot check refuses sign-in windows inside other apps, so this happens in the user's own browser.
+    page = f"https://www.epicgames.com/id/login?redirectUrl={back}"
     return SignInPage(
-        f"https://www.epicgames.com/id/login?redirectUrl={back}", r"(?!)", copied=EPIC_CODE,
-        hint="1. Sign in to Epic in the web browser that just opened.\n\n"
-             "2. You'll see a short page of text. Select all of it (Ctrl+A) and copy it (Ctrl+C).\n\n"
-             "3. Come back to this window. It notices the copied text and finishes by itself.",
-        paste="Or paste the text here",
+        page, r"(?!)", copied=f"{EPIC_CODE}|{EPIC_BLOCKED}",
+        # Epic's bot check refuses Qt's browser engine, so this uses WebKit: first the way Heroic, Playnite and
+        # Heronite sign in, then the way Lutris does.
+        webkit=(("https://www.epicgames.com/id/login?responseType=code", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) EpicGamesLauncher"),
+                (page, "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0")),
+        hint="Sign in to Epic in the web browser that just opened. Epic then shows a page with a sign-in code.\n\n"
+             "Copy that whole page (Ctrl+A, then Ctrl+C) and come back here. The rest is automatic.\n\n"
+             "The page warns you not to share the code. That's good advice: the code connects your Epic account to this app, "
+             "so only use it here. It stays on this computer.",
+        paste="Or paste the page here",
     )
 
 
 def epic_finish(value: str, cfg: Dict) -> None:
-    """value is what the user copied: the page's text, or just the code."""
+    """value is the address Epic went to, its page's text, or just the code."""
     found = re.search(EPIC_CODE, value)
+    if not found and EPIC_BLOCKED in value:
+        raise RuntimeError("Epic wants you to do something on your account first, such as accepting new terms. "
+                           "Sign in at epicgames.com in your web browser, follow what it asks, then try again here.")
     if not found:
         raise RuntimeError("Epic didn't give a sign-in code. Try again.")
     code = next(filter(None, found.groups()))

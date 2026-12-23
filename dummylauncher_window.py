@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -35,6 +36,7 @@ import dummylauncher_steam as steam
 SOCKET = str(Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / f"dummylauncher-{os.getuid()}.sock")
 SESSIONS_DIR = core.DATA_DIR / "sessions"  # like a browser's profile folder: holds sign-ins
 READ_TIMEOUT = 180
+SIGNIN_WINDOW = core.TOOLS_DIR / "signin" / "signin-window"  # only in the AppImage
 CLONE_NEWUSER, CLONE_NEWPID = 0x10000000, 0x20000000
 
 
@@ -128,6 +130,8 @@ class Windows(QObject, accounts.Browser):
         self.main: Optional[QWidget] = None
         self.open: List[StoreWindow] = []
         self.pages: List[StorePage] = []
+        self.helpers: List[subprocess.Popen] = []
+        self.closing = False
         self.profiles: Dict[str, QWebEngineProfile] = {}
         self.todo.connect(lambda task: task(), Qt.ConnectionType.QueuedConnection)
 
@@ -171,6 +175,11 @@ class Windows(QObject, accounts.Browser):
         return profile
 
     def sign_in(self, store: str, name: str, page: accounts.SignInPage) -> str:
+        if page.webkit and SIGNIN_WINDOW.is_file():
+            answer = self._webkit_sign_in(store, name, page)
+            if answer:
+                return answer  # otherwise, carry on with the user's web browser
+
         def start(future: Future) -> None:
             window = StoreWindow(self, self.profile(store, page.keep), self.main)
             window.setWindowTitle(f"Sign in to {name}")
@@ -216,7 +225,7 @@ class Windows(QObject, accounts.Browser):
                 window.view.hide()
                 window.address.hide()
                 window.box.addStretch(1)
-                window.resize(460, 300)
+                window.resize(480, 380)
                 if not QDesktopServices.openUrl(QUrl(page.url)):
                     window.add_hint("No web browser could be opened. Open one yourself and go to " + page.url)
                 again = QPushButton("Open the browser again", window)
@@ -239,6 +248,40 @@ class Windows(QObject, accounts.Browser):
             window.activateWindow()
 
         return self._ask(start)
+
+    def _webkit_sign_in(self, store: str, name: str, page: accounts.SignInPage) -> str:
+        """Run the separate sign-in window. Returns what the store handed back, or "" to use the web browser instead."""
+        data = SESSIONS_DIR / f"{store}-webkit"
+        data.mkdir(parents=True, exist_ok=True)
+        SESSIONS_DIR.chmod(0o700)
+        core.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        cmd = [str(SIGNIN_WINDOW), f"Sign in to {name}", str(data), *(part for attempt in page.webkit for part in attempt)]
+        # Its libraries are found from its working folder: see bundle_webkit.py.
+        with tempfile.TemporaryDirectory(prefix="dummylauncher-") as folder, (core.LOG_DIR / f"signin-{store}.log").open("wb") as log:
+            os.symlink(SIGNIN_WINDOW.parent / "lib", Path(folder, "lib"))
+            Path(folder, "ssl/certs").mkdir(parents=True)
+            os.symlink(core.certificates() or SIGNIN_WINDOW.parent / "cacert.pem", Path(folder, "ssl/certs/ca-certificates.crt"))
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("QT", "LD_", "GTK_", "GDK_", "GIO_", "GST_", "WEBKIT_"))}
+            env.update(  # keep the system's own GTK add-ons out, as they're made for its GTK rather than ours
+                GIO_MODULE_DIR=str(SIGNIN_WINDOW.parent / "lib/x86_64-linux-gnu/gio/modules"), GTK_IM_MODULE="gtk-im-context-simple",
+                GTK_THEME="Adwaita:dark", GDK_PIXBUF_MODULE_FILE="/dev/null", GSETTINGS_BACKEND="memory", GDK_BACKEND="x11,wayland",
+                NO_AT_BRIDGE="1", WEBKIT_DISABLE_DMABUF_RENDERER="1", WEBKIT_DISABLE_COMPOSITING_MODE="1",
+            )
+            try:
+                proc = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log)
+            except OSError as exc:
+                core.warn(f"The sign-in window didn't start: {exc}")
+                return ""
+            self.helpers.append(proc)
+            answer = proc.communicate()[0].decode(errors="replace").strip()
+            self.helpers.remove(proc)
+        if proc.returncode == 0 and answer:
+            return answer
+        if proc.returncode == 4 or self.closing:
+            raise RuntimeError("Sign-in was cancelled.")
+        if proc.returncode != 5:  # 5: the user asked for their web browser
+            core.warn(f"The sign-in window stopped (code {proc.returncode}). Log: {core.LOG_DIR / f'signin-{store}.log'}")
+        return ""
 
     def read(self, store: str, url: str, script: str) -> Any:
         # Runs apart from the page's own scripts. The answer is collected from a variable, as Qt can't wait for promises.
@@ -283,6 +326,8 @@ class Windows(QObject, accounts.Browser):
         return self._ask(start, READ_TIMEOUT + 10)
 
     def forget(self, store: str) -> None:
+        shutil.rmtree(SESSIONS_DIR / f"{store}-webkit", ignore_errors=True)
+
         def start(future: Future) -> None:
             profile = self.profiles.get(store)
             if profile:
@@ -336,6 +381,9 @@ class Windows(QObject, accounts.Browser):
 
     def shut(self) -> None:
         """Close everything in the order Qt wants: pages before their profiles."""
+        self.closing = True
+        for proc in list(self.helpers):
+            proc.terminate()
         for window in self.open:
             if shiboken6.isValid(window):
                 window.blockSignals(True)

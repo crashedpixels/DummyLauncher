@@ -97,6 +97,12 @@ here="$(dirname "$(readlink -f "$0")")"
 exec "${here}/../../python/bin/python3" -BEs "${here}/lib/umu-run" "$@"
 EOF
 chmod 755 "${TOOLS}"/{legendary,gogdl,nile,umu-run}
+
+echo "==> Adding the sign-in window ..."
+gcc -O2 -Wall -o "${BUILD_DIR}/signin-window" "${SCRIPT_DIR}/signin_window.c" $(pkg-config --cflags --libs webkit2gtk-4.1)
+"${PYTHON}" -B "${SCRIPT_DIR}/bundle_webkit.py" "${BUILD_DIR}/signin-window" "${TOOLS}/signin"
+cp "${TOOLS}/lib/python/certifi/cacert.pem" "${TOOLS}/signin/"
+
 "${PYTHON}" -B "${SCRIPT_DIR}/bundle_qt.py" "${PYTHON_LIB}/site-packages"
 # Parts of Python the app doesn't use
 rm -rf "${PYTHON_LIB}"/{ensurepip,idlelib,tkinter,turtledemo,test,pydoc_data,lib2to3} "${PYTHON_LIB}"/site-packages/pip* \
