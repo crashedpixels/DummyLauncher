@@ -465,7 +465,7 @@ const ACTIONS = {
   quit: async () => {
     await api('/api/quit', {});
     S.stopped = true;
-    document.body.innerHTML = '<main><h1>DummyLauncher has stopped</h1><p class="muted">Running games keep running. You can close this tab.</p></main>';
+    document.body.innerHTML = '<main><p class="muted">DummyLauncher has stopped. Running games keep running.</p></main>';
   },
   tab: d => { S.tab = d.id; $('owned-search').value = ''; renderTabs(); return loadOwned(); },
   seeGames: d => { S.tab = d.id; $('owned-search').value = ''; renderTabs(); show('install'); },

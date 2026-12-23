@@ -9,23 +9,27 @@ A Linux launcher for Windows games from Epic, GOG, Amazon, itch.io and other sto
 The screenshots use sample games with placeholder art.
 
 ## Files
-- `dummylauncher_app.py` — the app, a local web app (`127.0.0.1:8765`): library, store logins and installs, Windows clients in their own prefixes, cover art, Heroic import.
+- `dummylauncher_app.py` — the app: library, store logins and installs, Windows clients in their own prefixes, cover art, Heroic import.
 - `dummylauncher.py` — command-line tool using the same library.
 - `dummylauncher_core.py` — code shared by both. Keep all the `.py` files together.
 - `dummylauncher_steam.py` — adds shortcuts and art to Steam.
 - `dummylauncher_art.py` — finds and caches game art.
 - `dummylauncher_owned.py` — lists the games you own on Epic, GOG and Amazon.
 - `dummylauncher_ui.py` — the web page, in the colours of SteamOS's Vapor theme.
-- `build_appimage.sh` — builds `DummyLauncher-x86_64.AppImage` (or `ARCH=aarch64`).
+- `build_appimage.sh` — builds `DummyLauncher-x86_64.AppImage`.
 - `tests/` — offline tests.
 
-Needs Python 3.9+ and nothing else from PyPI.
+- `dummylauncher_window.py` — the app's window (Qt).
+- `bundle_qt.py` — trims Qt for the AppImage.
 
-## Quick start
+The AppImage includes everything it needs. From source, the command line needs only Python 3.9+; the window also needs PySide6, and Python 3.10+.
+
+## Running from source
 ```bash
-python3 dummylauncher_app.py
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python dummylauncher_app.py
 ```
-Opening it again reuses the running copy. Stop it with **Quit DummyLauncher** in the sidebar; running games are not affected.
+The interface is a local page shown in the app's own window, and closing the window stops it. Running games are not affected. `--no-window` starts only the local server, for development.
 
 ## Command line
 ```bash
@@ -90,9 +94,10 @@ chmod +x DummyLauncher-x86_64.AppImage
 ```
 
 ## Making a release
-On GitHub, open **Releases > Draft a new release**, create a tag such as `v1.0.0` and publish it. GitHub builds the AppImages and adds them to the release a few minutes later. Pushing a `v*` tag does the same.
+On GitHub, open **Releases > Draft a new release**, create a tag such as `v1.0.0` and publish it. GitHub builds the AppImage and adds it to the release a few minutes later. Pushing a `v*` tag does the same.
 
 ## Building the AppImage
+This needs `curl`, `patchelf` and the libraries listed in `.github/workflows/build.yml`.
 ```bash
 ./build_appimage.sh
 ./DummyLauncher-x86_64.AppImage              # the app

@@ -18,6 +18,7 @@ import os
 import re
 import shlex
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -167,10 +168,22 @@ def quote_cmd(cmd: List[str]) -> str:
     return " ".join(shlex.quote(c) for c in cmd)
 
 
+def tls_context() -> ssl.SSLContext:
+    """The AppImage's own Python doesn't know where every distribution keeps its certificates."""
+    context = ssl.create_default_context()
+    if not context.cert_store_stats()["x509_ca"]:
+        for path in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                     "/etc/ssl/ca-bundle.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"):
+            if os.path.isfile(path):
+                context.load_verify_locations(path)
+                break
+    return context
+
+
 def http_get(url: str, headers: Optional[Dict[str, str]] = None, timeout: int = 12) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=tls_context()) as resp:
             return resp.read()
     except http.client.HTTPException as exc:  # not an OSError, unlike other network failures
         raise OSError(f"bad reply or address: {exc!r}") from exc
@@ -1178,7 +1191,8 @@ def cli_command(persistent: bool = False) -> List[str]:
     """
     script = Path(__file__).resolve().with_name("dummylauncher.py")
     appimage, appdir = os.environ.get("APPIMAGE"), os.environ.get("APPDIR")
-    if persistent and appimage and appdir and Path(appdir).resolve() in script.parents:
+    # The terminal windows we open may also outlive us, so prefer it whenever we're mounted.
+    if appimage and appdir and Path(appdir).resolve() in script.parents and (persistent or os.path.ismount(appdir)):
         return [appimage, "--cli"]
     return [sys.executable, str(script)]
 

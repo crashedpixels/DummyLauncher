@@ -1,29 +1,35 @@
 #!/usr/bin/env bash
 # build_appimage.sh — Package DummyLauncher into a universal Linux AppImage.
 #
+# It includes Python and Qt, so users don't need to install anything.
+#
 # Usage:
-#   ./build_appimage.sh                    # Builds DummyLauncher-x86_64.AppImage
-#   ARCH=aarch64 ./build_appimage.sh       # Builds DummyLauncher-aarch64.AppImage
+#   ./build_appimage.sh                    # Builds DummyLauncher-<this machine's type>.AppImage
 #   APPDIR_ONLY=1 ./build_appimage.sh      # Stage AppDir without running appimagetool
 #
 # Requirements on the build machine:
-#   - bash, python3
-#   - appimagetool (auto-downloaded if missing, requires curl/wget)
-#   - FUSE2 (libfuse2) OR run the resulting AppImage with --appimage-extract-and-run
+#   - bash, curl, patchelf
+#   - the libraries Qt uses; on Ubuntu, see .github/workflows/build.yml
+# Build on an older distribution: the result needs a glibc at least as new as
+# the build machine's libraries do.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_NAME="DummyLauncher"
 APP_ID="dummylauncher"
-ARCH="${ARCH:-x86_64}"
+ARCH="$(uname -m)"
 BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build_appimage}"
 APPDIR="${BUILD_DIR}/${APP_NAME}.AppDir"
 OUT_APPIMAGE="${SCRIPT_DIR}/${APP_NAME}-${ARCH}.AppImage"
-SOURCES=(dummylauncher_app.py dummylauncher.py dummylauncher_core.py dummylauncher_steam.py dummylauncher_art.py dummylauncher_owned.py dummylauncher_ui.py)
-# DummyLauncher is plain Python, so ARCH only selects the AppImage runtime. The
-# build tool itself has to match the machine doing the building.
-HOST_ARCH="$(uname -m)"
+SOURCES=(dummylauncher_app.py dummylauncher.py dummylauncher_core.py dummylauncher_steam.py dummylauncher_art.py dummylauncher_owned.py dummylauncher_ui.py dummylauncher_window.py)
+PYTHON_RELEASE=20260718
+PYTHON_VERSION=3.13.14
+case "${ARCH}" in
+  x86_64) PYTHON_SHA256=571a710c62520b26dbadbd16e8850e24565c01dea94440223bc16caa21614021 ;;
+  aarch64) PYTHON_SHA256=8d5ac68458a4df9bc3c349d607da2674d8390ad26162482b17215563e45aca83 ;;
+  *) echo "Error: can't build on ${ARCH}" >&2; exit 1 ;;
+esac
 
 for src in "${SOURCES[@]}"; do
   if [[ ! -f "${SCRIPT_DIR}/${src}" ]]; then
@@ -41,13 +47,31 @@ for src in "${SOURCES[@]}"; do
 done
 chmod 755 "${APPDIR}/usr/bin/dummylauncher_app.py" "${APPDIR}/usr/bin/dummylauncher.py"
 
+echo "==> Adding Python and Qt ..."
+PYTHON_TAR="${BUILD_DIR}/python-${PYTHON_VERSION}-${PYTHON_RELEASE}-${ARCH}.tar.gz"
+if [[ ! -f "${PYTHON_TAR}" ]]; then
+  curl -fL --retry 3 -o "${PYTHON_TAR}.part" "https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_RELEASE}/cpython-${PYTHON_VERSION}%2B${PYTHON_RELEASE}-${ARCH}-unknown-linux-gnu-install_only_stripped.tar.gz"
+  echo "${PYTHON_SHA256}  ${PYTHON_TAR}.part" | sha256sum -c - >/dev/null
+  mv "${PYTHON_TAR}.part" "${PYTHON_TAR}"
+fi
+tar -xzf "${PYTHON_TAR}" -C "${APPDIR}/usr"
+PYTHON="${APPDIR}/usr/python/bin/python3"
+"${PYTHON}" -m pip install -q --no-compile --disable-pip-version-check --root-user-action=ignore \
+  --only-binary=:all: --require-hashes -r "${SCRIPT_DIR}/requirements.txt"
+PYTHON_LIB="$(echo "${APPDIR}"/usr/python/lib/python3.*)"
+"${PYTHON}" -B "${SCRIPT_DIR}/bundle_qt.py" "${PYTHON_LIB}/site-packages"
+# Parts of Python the app doesn't use
+rm -rf "${PYTHON_LIB}"/{ensurepip,idlelib,tkinter,turtledemo,test,pydoc_data,lib2to3} "${PYTHON_LIB}"/site-packages/pip* \
+  "${PYTHON_LIB}"/config-* "${APPDIR}"/usr/python/{include,share} "${APPDIR}"/usr/python/lib/{tcl*,tk*,libtcl*,libtk*,itcl*,thread*,pkgconfig}
+"${PYTHON}" -m compileall -q --invalidation-mode unchecked-hash "${PYTHON_LIB}" "${APPDIR}/usr/bin" >/dev/null || true
+
 # Desktop entry (required at both root of AppDir and usr/share/applications)
 cat > "${APPDIR}/${APP_ID}.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=DummyLauncher
 GenericName=Linux Game Launcher
-Comment=Multi-store Linux game launcher with SteamID/UMU_ID Proton & GE-Proton fixes
+Comment=Install and play Windows games from Epic, GOG, Amazon and other stores
 Exec=dummylauncher_app.py
 Icon=dummylauncher
 Terminal=false
@@ -76,27 +100,24 @@ cat > "${APPDIR}/${APP_ID}.svg" <<'EOF'
 EOF
 cp "${APPDIR}/${APP_ID}.svg" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
 # .DirIcon has to be a PNG; draw it with the app's own icon code.
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="${SCRIPT_DIR}" python3 -c \
+PYTHONPATH="${SCRIPT_DIR}" "${PYTHON}" -B -c \
   'import sys, dummylauncher_steam as s; sys.stdout.buffer.write(s.make_placeholder("_icon", "DummyLauncher"))' \
   > "${APPDIR}/.DirIcon"
 
-# AppRun entrypoint (uses the system python3; DummyLauncher is stdlib-only).
+# AppRun entrypoint
 # "--cli ..." runs the command-line tool; exported game shortcuts use it.
 cat > "${APPDIR}/AppRun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="$(dirname "$(readlink -f "$0")")"
-PYTHON_BIN="$(command -v python3 || true)"
-if [[ -z "${PYTHON_BIN}" ]]; then
-  echo "DummyLauncher requires python3 to be installed on your system." >&2
-  exit 1
-fi
-export PYTHONDONTWRITEBYTECODE=1
+PYTHON="${HERE}/usr/python/bin/python3"
+# Flags rather than variables, so games and tools don't inherit them:
+# -B writes no .pyc files, -E and -s ignore the user's own Python set-up.
 if [[ "${1:-}" == "--cli" ]]; then
   shift
-  exec "${PYTHON_BIN}" "${HERE}/usr/bin/dummylauncher.py" "$@"
+  exec "${PYTHON}" -BEs "${HERE}/usr/bin/dummylauncher.py" "$@"
 fi
-exec "${PYTHON_BIN}" "${HERE}/usr/bin/dummylauncher_app.py" "$@"
+exec "${PYTHON}" -BEs "${HERE}/usr/bin/dummylauncher_app.py" "$@"
 EOF
 chmod 755 "${APPDIR}/AppRun"
 
@@ -108,9 +129,9 @@ fi
 # Locate or download appimagetool
 APPIMAGETOOL="$(command -v appimagetool || true)"
 if [[ -z "${APPIMAGETOOL}" ]]; then
-  APPIMAGETOOL="${BUILD_DIR}/appimagetool-${HOST_ARCH}.AppImage"
+  APPIMAGETOOL="${BUILD_DIR}/appimagetool-${ARCH}.AppImage"
   if [[ ! -f "${APPIMAGETOOL}" ]]; then
-    URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${HOST_ARCH}.AppImage"
+    URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
     echo "==> Downloading appimagetool from ${URL} ..."
     if command -v curl >/dev/null 2>&1; then
       curl -fL "${URL}" -o "${APPIMAGETOOL}.part"

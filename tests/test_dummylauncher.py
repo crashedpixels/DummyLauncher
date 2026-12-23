@@ -674,8 +674,15 @@ class ServerTests(Base):
         self.assertEqual(status, 200)
         self.assertEqual(shlex.join(term.call_args[0][0][-4:]), "install egs 'a;b' --title=T")
 
-    def test_second_copy_finds_the_first(self):
-        self.assertEqual(app.start_server(self.port), (None, self.port))
+
+class AppImageTest(Base):
+    def test_terminals_use_the_appimage_when_mounted(self):
+        env = {"APPIMAGE": "/x/D.AppImage", "APPDIR": str(ROOT)}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(core.cli_command(persistent=True), ["/x/D.AppImage", "--cli"])
+            self.assertEqual(core.cli_command()[0], sys.executable)  # extracted, not mounted
+            with mock.patch("os.path.ismount", return_value=True):
+                self.assertEqual(core.cli_command(), ["/x/D.AppImage", "--cli"])
 
 
 class OwnedGamesTest(Base):

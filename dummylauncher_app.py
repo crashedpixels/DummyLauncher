@@ -10,7 +10,6 @@ Python 3.9+ standard library only; shared logic lives in dummylauncher_core.py.
 from __future__ import annotations
 
 import argparse
-import errno
 import hmac
 import itertools
 import json
@@ -21,13 +20,12 @@ import shutil
 import subprocess
 import threading
 import urllib.parse
-import urllib.request
 import webbrowser
 from collections import deque
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional
 
 import dummylauncher_art as art
 import dummylauncher_core as core
@@ -35,7 +33,6 @@ import dummylauncher_owned as owned
 import dummylauncher_steam as steam
 from dummylauncher_ui import APP_HTML
 
-DEFAULT_PORT = 8765
 
 # Settings the web page may change. post_install_hook runs a command, so it is
 # deliberately missing: it can only be set by editing config.json.
@@ -705,8 +702,6 @@ class DummyLauncherHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Forbidden"}, 403)
         elif path in ("/", "/index.html"):
             self._send(APP_HTML.replace("__TOKEN__", self.server.token).encode("utf-8"), "text/html; charset=utf-8")
-        elif path == "/api/ping":
-            self._send_json({"app": "dummylauncher"})
         elif path.startswith("/api/art/"):
             self._send_art(path)
         else:
@@ -727,65 +722,47 @@ class DummyLauncherHandler(BaseHTTPRequestHandler):
 # Entrypoint
 # ---------------------------------------------------------------------------
 
-def is_dummylauncher(port: int) -> bool:
-    """Is the program already on this port another copy of us?"""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        with opener.open(f"http://127.0.0.1:{port}/api/ping", timeout=2) as resp:
-            return json.loads(resp.read(1000)).get("app") == "dummylauncher"
-    except (OSError, ValueError, AttributeError):
-        return False
-
-
-def start_server(port: Optional[int]) -> Tuple[Optional[DummyLauncherServer], int]:
-    """(server, port), or (None, port) if DummyLauncher is already running there."""
-    for candidate in [port] if port is not None else range(DEFAULT_PORT, DEFAULT_PORT + 10):
-        try:
-            server = DummyLauncherServer(candidate)
-            return server, server.server_port
-        except OSError as exc:
-            if exc.errno != errno.EADDRINUSE:
-                raise
-            if is_dummylauncher(candidate):
-                return None, candidate
-    raise RuntimeError(f"Port {port or DEFAULT_PORT} is used by another program. Choose another with --port.")
+def prepare(port: int = 0) -> DummyLauncherServer:
+    """Get the user's data ready and create the server. Port 0 means any free one."""
+    steam.move_old_data()
+    core.ensure_dirs()
+    return DummyLauncherServer(port)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="DummyLauncher multi-store Linux game launcher.")
-    parser.add_argument("--port", type=int, default=None, help=f"Port for the web app (default: {DEFAULT_PORT}).")
-    parser.add_argument("--no-browser", action="store_true", help="Don't open the browser.")
+    parser = argparse.ArgumentParser(description="DummyLauncher, a launcher for Windows games on Linux.")
+    parser.add_argument("--no-window", action="store_true", help="Only run the local server, for development.")
+    parser.add_argument("--port", type=int, default=0, help="Port for --no-window (default: any free port).")
     parser.add_argument("--selftest", action="store_true", help="Run the offline test suite and exit.")
     args = parser.parse_args()
     if args.selftest:
         from dummylauncher import run_selftest
         return run_selftest()
 
-    try:
-        steam.move_old_data()
-        core.ensure_dirs()
-        server, port = start_server(args.port)
-    except (RuntimeError, OSError, OverflowError) as exc:
-        core.warn(str(exc))
-        return 1
-    url = f"http://127.0.0.1:{port}/"
-    if server is None:
-        print(f"DummyLauncher is already running at {url}")
-        if not args.no_browser:
-            webbrowser.open(url)
-        return 0
-    print(f"DummyLauncher running at {url}  (Ctrl+C or the Quit button to stop)", flush=True)
-    if not args.no_browser:
-        threading.Timer(0.3, webbrowser.open, [url]).start()
     stop = threading.Event()
     threading.Thread(target=flush_steam_queue, args=(stop,), daemon=True).start()
     try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nShutting down.")
-    stop.set()
-    server.server_close()
-    return 0
+        if not args.no_window:
+            try:
+                import dummylauncher_window as window
+            except ImportError as exc:
+                core.warn(f"The window needs PySide6 ({exc}). Use the AppImage, or run: pip install -r requirements.txt")
+                return 1
+            return window.run(prepare)
+        try:
+            server = prepare(args.port)
+        except (RuntimeError, OSError, OverflowError) as exc:
+            core.warn(str(exc))
+            return 1
+        print(f"DummyLauncher running at http://127.0.0.1:{server.server_port}/  (Ctrl+C to stop)", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nShutting down.")
+        server.server_close()
+        return 0
+    finally:
+        stop.set()
 
 
 if __name__ == "__main__":
