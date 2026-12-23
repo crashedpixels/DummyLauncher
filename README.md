@@ -45,6 +45,9 @@ python3 dummylauncher.py launch none:Portal -- -windowed     # game arguments go
 python3 dummylauncher.py override none MyGame umu-starcitizen
 ```
 
+## DummyDeck
+[DummyDeck](https://github.com/crashedpixels/DummyDeck) can start your games from a pad on your phone. Open DummyLauncher once, then turn on **DummyLauncher** in DummyDeck's Integrations. DummyDeck reads `library.json` and `cli.json` (how to run the command line) in `~/.config/dummylauncher`. If you move DummyLauncher, open it once more to update `cli.json`.
+
 ## Stores
 Sign in under **Stores**. The store's own page opens in a window, and DummyLauncher keeps only the code, token or session it gets back, never your password. Your games from every store then appear together in the **Library**.
 

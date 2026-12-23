@@ -788,6 +788,10 @@ def prepare(port: int = 0) -> DummyLauncherServer:
     """Get the user's data ready and create the server. Port 0 means any free one."""
     steam.move_old_data()
     core.ensure_dirs()
+    try:
+        core.publish_cli()
+    except OSError as exc:
+        core.warn(f"DummyDeck won't find this copy of DummyLauncher: {exc}")
     return DummyLauncherServer(port)
 
 

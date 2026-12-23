@@ -52,6 +52,7 @@ CONFIG_PATH = CONFIG_DIR / "config.json"
 LIBRARY_PATH = CONFIG_DIR / "library.json"
 OVERRIDES_PATH = CONFIG_DIR / "overrides.json"
 LAUNCHER_STATE_PATH = CONFIG_DIR / "launchers.json"
+CLI_PATH = CONFIG_DIR / "cli.json"
 GOG_AUTH_PATH = CONFIG_DIR / "gog_auth.json"
 UMU_DB_CACHE = CACHE_DIR / "umu-database.csv"
 STEAM_CACHE_PATH = CACHE_DIR / "steam_search_cache.json"
@@ -1184,6 +1185,13 @@ def cli_command(persistent: bool = False) -> List[str]:
     if appimage and appdir and Path(appdir).resolve() in script.parents and (persistent or os.path.ismount(appdir)):
         return [appimage, "--cli"]
     return own_cli()
+
+
+def publish_cli() -> None:
+    """Tell other apps (DummyDeck) how to run the command line, wherever this copy lives."""
+    command = cli_command(persistent=True)
+    if load_json(CLI_PATH, None) != {"command": command}:
+        save_json(CLI_PATH, {"command": command})
 
 
 def desktop_quote(arg: str) -> str:

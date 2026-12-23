@@ -658,6 +658,13 @@ class ServerTests(Base):
         origin = f"http://127.0.0.1:{self.port}"
         self.assertEqual(self.request("/api/config", {"install_root": "/g"}, Origin=origin)[0], 200)
 
+    def test_other_apps_can_find_the_command_line(self):
+        core.CLI_PATH.unlink(missing_ok=True)
+        app.prepare().server_close()
+        command = json.loads(core.CLI_PATH.read_text())["command"]
+        out = subprocess.run([*command, "list"], capture_output=True, text=True, check=True, timeout=30).stdout
+        self.assertIn("|" if core.load_library() else "No hooked games", out)
+
     def test_command_hook_cannot_be_set_from_the_web(self):
         self.request("/api/config", {"post_install_hook": "touch /tmp/x"})
         self.assertFalse(core.load_config()["post_install_hook"])
