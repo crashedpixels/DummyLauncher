@@ -813,10 +813,12 @@ assert args == ["list", "--json", "--platform", "Windows"], args
 print(json.dumps([{"app_name": "b", "app_title": "Zed", "metadata": {}},
     {"app_name": "a", "app_title": "Alpha\u2122", "metadata": {"keyImages": [{"type": "DieselGameBoxTall", "url": "https://x/a.jpg"}]}}]))
 """)
-        for wrong in ('{"authorizationCode": "BAD"}', '{"authorizationCode": null}', "<html>"):
+        for wrong in ("http://localhost/launcher/authorized?code=BAD", '{"authorizationCode": null}', "<html>"):
             with self.assertRaises(RuntimeError):
                 self.sign_in("egs", wrong)
-        self.sign_in("egs", '{"authorizationCode": "GOOD"}')
+        for right in ("https://localhost/launcher/authorized?code=GOOD", '{"redirectUrl":"x","authorizationCode":"GOOD","sid":null}'):
+            self.sign_in("egs", right)
+        self.assertRegex("https://localhost/launcher/authorized?code=GOOD", accounts.browser.page.done)
         games = accounts.refresh_games("egs", self.cfg)["games"]
         self.assertEqual(games, [{"id": "a", "title": "Alpha", "image": "https://x/a.jpg"}, {"id": "b", "title": "Zed", "image": ""}])
         fake_tool("legendary", "print('Login failed', file=sys.stderr); sys.exit(1)")

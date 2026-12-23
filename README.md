@@ -54,6 +54,8 @@ Sign in under **Stores**. The store's own page opens in a window, and DummyLaunc
 | Ubisoft Connect, EA, Battle.net | Yes | In the store's own Windows app, which DummyLauncher sets up |
 | Rockstar, Riot, Paradox | No, they offer no way to list them | In the store's own Windows app |
 
+If Epic's page says "Incorrect response", its bot check has turned the window away. Click **Not working? Sign in with your web browser** at the top of that window.
+
 These stores have no official public API for this, so a change on their side can break signing in or listing games until DummyLauncher is updated. How each one works comes from legendary, gogdl, nile, [Heroic](https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher), [Lutris](https://github.com/lutris/lutris) and [Playnite](https://github.com/JosefNemec/PlayniteExtensions).
 
 ## Steam shortcuts

@@ -12,6 +12,7 @@ gogdl, nile, Heroic, Lutris and Playnite, which are all open source.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 import urllib.error
@@ -38,6 +39,9 @@ class SignInPage:
     keep: bool = False  # keep the session on disk, for stores whose lists are read as web pages
     hint: str = ""
     paste: str = ""  # label for a box where the user can paste the value instead
+    user_agent: str = ""  # empty = an ordinary browser's
+    browser_url: str = ""  # the same sign-in for the user's web browser, if the store refuses our window
+    browser_hint: str = ""
 
 
 class Browser:
@@ -138,23 +142,28 @@ def _list(value: Any) -> List[Any]:
 # ---------------------------------------------------------------------------
 
 EPIC_REDIRECT = "https://www.epicgames.com/id/api/redirect"
+# Epic's bot check turns away most embedded browsers. This address and name are the ones Heroic uses.
+EPIC_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) EpicGamesLauncher"
 EPIC_CLIENT = "34a02cf8f4414e29b15921876da36f9a"  # Epic's own launcher; the one legendary signs in as
 
 
 def epic_page(cfg: Dict) -> SignInPage:
     _tool("legendary", cfg)
     back = urllib.parse.quote(f"{EPIC_REDIRECT}?clientId={EPIC_CLIENT}&responseType=code", safe="")
-    return SignInPage(f"https://www.epicgames.com/id/login?redirectUrl={back}", rf"^{EPIC_REDIRECT}".replace(".", r"\."),
-                      "document.body && document.body.innerText")
+    return SignInPage(
+        "https://www.epicgames.com/id/login?responseType=code", r"^https?://localhost(:\d+)?/.*[?&]code=", keep=True,
+        user_agent=EPIC_USER_AGENT, browser_url=f"https://www.epicgames.com/id/login?redirectUrl={back}", paste="Paste it here",
+        browser_hint="Sign in to Epic in your web browser. It then shows a short page of text with an authorizationCode. "
+                     "Copy all of it into this box:",
+    )
 
 
 def epic_finish(value: str, cfg: Dict) -> None:
-    try:
-        code = art.dig(json.loads(value), "authorizationCode")
-    except ValueError:
-        code = None
-    if not code:
-        raise RuntimeError("Epic didn't confirm the sign-in. Try again.")
+    """value is the address Epic returned to, or what the user pasted: the page's text or just the code."""
+    found = re.search(r'[?&]code=([0-9A-Za-z]+)|"authorizationCode"\s*:\s*"([0-9A-Za-z]+)"|^\W*([0-9A-Za-z]{32})\W*$', value)
+    if not found:
+        raise RuntimeError("Epic didn't give a sign-in code. Try again.")
+    code = next(filter(None, found.groups()))
     legendary = _tool("legendary", cfg)
     (core.LEGENDARY_CONFIG_DIR / "user.json").unlink(missing_ok=True)  # or it keeps the old account
     _run([legendary, "auth", "--code", code], "Epic refused the sign-in.")

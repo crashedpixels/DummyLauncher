@@ -20,8 +20,8 @@ from concurrent.futures import Future
 from typing import Any, Callable, Dict, List, Optional
 
 import shiboken6
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtCore import QLocale, QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineProfile, QWebEngineScript
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -64,12 +64,16 @@ class Page(QWebEnginePage):
 class StorePage(QWebEnginePage):
     """A store's website. It has no access to our own page or its token."""
 
+    going = Signal(QUrl)  # also for addresses that aren't opened, such as localhost after an Epic sign-in
+
     def __init__(self, profile, parent, windows) -> None:
         super().__init__(profile, parent)
         self.windows = windows
         self.setBackgroundColor(QColor(255, 255, 255))
 
     def acceptNavigationRequest(self, url, _type, is_main_frame) -> bool:
+        if is_main_frame:
+            self.going.emit(url)
         return url.scheme() == "https" or (not is_main_frame and url.scheme() in ("about", "data", "blob")) or url.toString() == "about:blank"
 
     def createWindow(self, _type):  # such as "Sign in with Google"
@@ -147,8 +151,11 @@ class Windows(QObject, accounts.Browser):
         except TimeoutError as exc:
             raise RuntimeError("The store's page took too long to answer. Try again.") from exc
 
-    def profile(self, store: str, keep: bool) -> QWebEngineProfile:
+    def profile(self, store: str, keep: bool, user_agent: str = "") -> QWebEngineProfile:
+        # Some sign-in pages refuse embedded browsers by name. This is an ordinary Chromium.
+        agent = user_agent or re.sub(r" ?QtWebEngine/\S+", "", QWebEngineProfile.defaultProfile().httpUserAgent())
         if keep and store in self.profiles:
+            self.profiles[store].setHttpUserAgent(agent)
             return self.profiles[store]
         if keep:
             SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
@@ -160,13 +167,16 @@ class Windows(QObject, accounts.Browser):
             self.profiles[store] = profile
         else:
             profile = QWebEngineProfile(self)  # keeps nothing on disk
-        # Some sign-in pages refuse embedded browsers by name. This is an ordinary Chromium.
-        profile.setHttpUserAgent(re.sub(r" ?QtWebEngine/\S+", "", profile.httpUserAgent()))
+        profile.setHttpUserAgent(agent)
+        # Qt sends no language at all, unlike any real browser, which also puts bot checks off.
+        languages = [name for name in QLocale.system().uiLanguages() if re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?", name)]
+        languages = list(dict.fromkeys([*languages, "en-US", "en"]))[:6]
+        profile.setHttpAcceptLanguage(",".join(n if not i else f"{n};q={1 - i / 10:.1f}" for i, n in enumerate(languages)))
         return profile
 
     def sign_in(self, store: str, name: str, page: accounts.SignInPage) -> str:
         def start(future: Future) -> None:
-            window = StoreWindow(self, self.profile(store, page.keep), self.main)
+            window = StoreWindow(self, self.profile(store, page.keep, page.user_agent), self.main)
             window.setWindowTitle(f"Sign in to {name}")
             done = re.compile(page.done)
 
@@ -190,10 +200,12 @@ class Windows(QObject, accounts.Browser):
 
             timer.timeout.connect(check)
             window.page.urlChanged.connect(moved)
+            window.page.going.connect(lambda url: None if page.result else moved(url))
             window.closed.connect(lambda: future.done() or future.set_exception(RuntimeError("Sign-in was cancelled.")))
             if page.hint:
                 window.add_hint(page.hint)
-            if page.paste:
+
+            def add_paste_box() -> None:
                 row, box, button = QHBoxLayout(), QLineEdit(window), QPushButton("Use", window)
                 box.setPlaceholderText(page.paste)
                 box.setEchoMode(QLineEdit.EchoMode.Password)
@@ -203,6 +215,20 @@ class Windows(QObject, accounts.Browser):
                 row.addWidget(box, 1)
                 row.addWidget(button)
                 window.box.insertLayout(2, row)
+                box.setFocus()
+
+            def use_browser() -> None:
+                trouble.deleteLater()
+                window.add_hint(page.browser_hint)
+                add_paste_box()
+                QDesktopServices.openUrl(QUrl(page.browser_url))
+
+            if page.browser_url:
+                trouble = QPushButton("Not working? Sign in with your web browser", window)
+                trouble.clicked.connect(use_browser)
+                window.box.insertWidget(1, trouble)
+            elif page.paste:
+                add_paste_box()
             window.page.load(QUrl(page.url))
             window.show()
             window.activateWindow()
@@ -314,8 +340,9 @@ class Windows(QObject, accounts.Browser):
                 shiboken6.delete(page)
         for profile in self.profiles.values():
             shiboken6.delete(profile)
+        cfg = core.load_config()
         for store in [d.name for d in SESSIONS_DIR.iterdir()] if SESSIONS_DIR.is_dir() else []:
-            if store in accounts.ACCOUNTS and store in self.profiles and not accounts.account_path(store).exists():
+            if store in accounts.ACCOUNTS and store in self.profiles and not core.is_signed_in(store, cfg):
                 shutil.rmtree(SESSIONS_DIR / store, ignore_errors=True)  # signed out
 
 
