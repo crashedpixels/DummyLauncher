@@ -217,8 +217,14 @@ APP_HTML = r"""<!DOCTYPE html>
 </dialog>
 <dialog id="remove-dialog">
   <h2 id="remove-title"></h2>
-  <p>The game's files and saves stay on your computer. If it's in Steam, remove that shortcut in Steam.</p>
+  <p>DummyLauncher didn't install this game, so its files and saves stay on your computer.</p>
   <form method="dialog" class="bar"><button class="btn">Cancel</button><button class="btn danger" value="yes">Remove</button></form>
+</dialog>
+<dialog id="uninstall-dialog">
+  <h2 id="uninstall-title"></h2>
+  <p>This deletes the game's files. You can install it again later.</p>
+  <label class="check"><input type="checkbox" id="uninstall-saves"> Also delete its saves and settings</label>
+  <form method="dialog" class="bar"><button class="btn">Cancel</button><button class="btn danger" value="yes">Uninstall</button></form>
 </dialog>
 <dialog id="file-dialog">
   <h2 id="file-title"></h2>
@@ -294,7 +300,8 @@ function installedCard(g) {
           <button class="plain" data-act="getArt" data-key="${esc(g.key)}">Update art</button>
           <button class="plain" data-act="log" data-key="${esc(g.key)}">View log</button>
           ${g.umu_id ? `<button class="plain" data-act="fixFile" data-key="${esc(g.key)}">Create custom fix file</button>` : ''}
-          <button class="plain" data-act="remove" data-key="${esc(g.key)}">Remove from library</button>
+          ${g.can_uninstall ? `<button class="plain" data-act="uninstall" data-key="${esc(g.key)}">Uninstall</button>`
+            : `<button class="plain" data-act="remove" data-key="${esc(g.key)}">Remove from library</button>`}
         </div></details>
       </div>
     </div></article>`;
@@ -500,11 +507,23 @@ const ACTIONS = {
     $('log-dialog').showModal();
   },
   fixFile: async d => toast(`Your fix file is ready to edit: ${(await api('/api/games/init-fix', { key: d.key })).path}`),
+  uninstall: d => {
+    const box = $('uninstall-dialog'), title = S.games.find(g => g.key === d.key)?.title;
+    $('uninstall-title').textContent = `Uninstall ${title}?`;
+    $('uninstall-saves').checked = false;
+    box.returnValue = '';
+    box.onclose = () => { if (box.returnValue === 'yes') run(async () => {
+      toast(`Uninstalling ${title}…`);
+      const r = await api('/api/games/uninstall', { key: d.key, delete_saves: $('uninstall-saves').checked });
+      await loadGames(); toast(r.message);
+    }); };
+    box.showModal();
+  },
   remove: d => {
     const box = $('remove-dialog');
     $('remove-title').textContent = `Remove ${S.games.find(g => g.key === d.key)?.title}?`;
     box.returnValue = '';
-    box.onclose = () => { if (box.returnValue === 'yes') run(async () => { await api('/api/games/delete', { key: d.key }); await loadGames(); toast('Removed.'); }); };
+    box.onclose = () => { if (box.returnValue === 'yes') run(async () => { const r = await api('/api/games/delete', { key: d.key }); await loadGames(); toast(r.message); }); };
     box.showModal();
   },
   importHeroic: async () => {

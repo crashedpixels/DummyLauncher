@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -37,6 +38,7 @@ import dummylauncher_core as core  # noqa: E402
 import dummylauncher_accounts as accounts  # noqa: E402
 import dummylauncher_downloads as downloads  # noqa: E402
 import dummylauncher_jobs as jobs  # noqa: E402
+import dummylauncher_uninstall as uninstall  # noqa: E402
 import dummylauncher_steam as steam  # noqa: E402
 
 if HOME not in core.CONFIG_DIR.parents:
@@ -813,12 +815,17 @@ assert args == ["list", "--json", "--platform", "Windows"], args
 print(json.dumps([{"app_name": "b", "app_title": "Zed", "metadata": {}},
     {"app_name": "a", "app_title": "Alpha\u2122", "metadata": {"keyImages": [{"type": "DieselGameBoxTall", "url": "https://x/a.jpg"}]}}]))
 """)
-        for wrong in ("http://localhost/launcher/authorized?code=BAD", '{"authorizationCode": null}', "<html>"):
+        for wrong in ('{"authorizationCode": "BAD"}', '{"authorizationCode": null}', "<html>"):
             with self.assertRaises(RuntimeError):
                 self.sign_in("egs", wrong)
-        for right in ("https://localhost/launcher/authorized?code=GOOD", '{"redirectUrl":"x","authorizationCode":"GOOD","sid":null}'):
-            self.sign_in("egs", right)
-        self.assertRegex("https://localhost/launcher/authorized?code=GOOD", accounts.browser.page.done)
+        code = "0123456789abcdef" * 2
+        for copied in ('{"redirectUrl":"https://localhost/launcher/authorized?code=GOOD","authorizationCode":"GOOD","sid":null}',
+                       'authorizationCode\t"GOOD"', '{"authorizationCode": "GOOD"}'):
+            self.sign_in("egs", copied)
+            self.assertRegex(copied, accounts.browser.page.copied)
+        self.assertRegex(code + "\n", accounts.browser.page.copied)
+        for unrelated in ("hello", '{"authorizationCode":null}', "https://example.com/" + code):
+            self.assertNotRegex(unrelated, accounts.browser.page.copied)
         games = accounts.refresh_games("egs", self.cfg)["games"]
         self.assertEqual(games, [{"id": "a", "title": "Alpha", "image": "https://x/a.jpg"}, {"id": "b", "title": "Zed", "image": ""}])
         fake_tool("legendary", "print('Login failed', file=sys.stderr); sys.exit(1)")
@@ -927,6 +934,128 @@ Path({str(core.NILE_CONFIG_DIR / "library.json")!r}).write_text(json.dumps([{{"p
         for store in ("riot", "rockstar", "paradox"):
             with self.assertRaises(RuntimeError):
                 accounts.sign_in(store, store, self.cfg)
+
+
+class UninstallTests(SteamTests):
+    def game(self, store, game_id, folder, title="Game", **extra):
+        exe = write(Path(folder) / "Game.exe")
+        entry = core.make_entry(store, game_id, title, Path(folder), exe, core.load_config(), game_id="umu-default")
+        for name, value in extra.items():
+            setattr(entry, name, value)
+        write(Path(entry.prefix_path) / "drive_c/users/save.dat")
+        core.save_entry(entry)
+        return entry
+
+    def uninstall(self, entry, **kwargs):
+        return uninstall.uninstall(entry, core.load_config(), **kwargs)
+
+    def test_files_go_and_saves_stay(self):
+        other = self.game("gog", "2", HOME / "Games/GOG/2")
+        entry = self.game("gog", "1", HOME / "Games/GOG/1")
+        self.assertIn("saves and settings were kept", self.uninstall(entry))
+        self.assertFalse((HOME / "Games/GOG/1").exists())
+        self.assertTrue((Path(entry.prefix_path) / "drive_c/users/save.dat").exists())
+        self.assertEqual(list(core.load_library()), ["gog:2"])
+        self.uninstall(other, delete_saves=True)
+        self.assertFalse(Path(other.prefix_path).exists())
+        self.assertTrue(Path(entry.prefix_path).exists())
+
+    def test_only_our_installs_can_be_deleted(self):
+        outside = [self.game("none", "a", HOME / "Games/GOG/a"), self.game("gog", "b", HOME / "Other/b"), self.game("egs", "c", HOME / "Heroic/c"),
+                   self.game("gog", "root", HOME / "Games/GOG")]
+        for entry in outside:
+            with self.assertRaisesRegex(RuntimeError, "didn't install"):
+                self.uninstall(entry)
+            self.assertTrue(Path(entry.executable).exists())
+        self.assertIsNotNone(uninstall.game_folder(self.game("gog", "d", HOME / "Other/d", installed_here=True), core.load_config()))
+
+    def test_never_deletes_shared_folders(self):
+        for folder in (HOME, HOME / "Games", HOME / "Games/GOG", core.CONFIG_DIR):
+            entry = self.game("gog", "x", folder, installed_here=True)
+            with self.assertRaisesRegex(RuntimeError, "more than this game"):
+                self.uninstall(entry)
+            self.assertTrue(Path(entry.executable).exists())
+        entry = self.game("gog", "x", HOME / "Games/GOG/x")
+        inner = self.game("gog", "y", HOME / "Games/GOG/x/y", "Inner")
+        with self.assertRaisesRegex(RuntimeError, "Inner uses it"):
+            self.uninstall(entry)
+        self.assertTrue(Path(inner.executable).exists())
+
+    def test_link_to_elsewhere_is_not_followed(self):
+        real = write(HOME / "Precious/keep").parent
+        (HOME / "Games/GOG").mkdir(parents=True)
+        (HOME / "Games/GOG/1").symlink_to(real)
+        with self.assertRaises(RuntimeError):
+            self.uninstall(self.game("gog", "1", HOME / "Games/GOG/1"))
+        self.assertTrue((real / "keep").exists())
+
+    def test_saves_in_a_prefix_that_is_not_ours(self):
+        entry = self.game("gog", "1", HOME / "Games/GOG/1", prefix_path=str(HOME / "Games/Heroic/Prefixes/x"))
+        with self.assertRaisesRegex(RuntimeError, "own folders"):
+            self.uninstall(entry, delete_saves=True)
+        self.assertTrue(Path(entry.executable).exists())  # nothing was deleted at all
+
+    def test_game_inside_its_prefix(self):
+        prefix = core.PREFIX_ROOT / "itchio_7"
+        for inside, gone in (("Program Files/Tiny/bin", "Program Files/Tiny"), ("Tiny", "Tiny")):
+            entry = self.game("itchio", "7", prefix / "drive_c" / inside)
+            write(prefix / "drive_c/windows/notepad.exe")
+            write(prefix / "drive_c/Program Files/Common Files/x")
+            self.uninstall(entry)
+            self.assertFalse((prefix / "drive_c" / gone).exists())
+            for kept in ("windows/notepad.exe", "users/save.dat", "Program Files/Common Files/x"):
+                self.assertTrue((prefix / "drive_c" / kept).exists(), kept)
+        self.assertIsNone(uninstall.game_folder(self.game("itchio", "7", prefix / "drive_c/windows"), core.load_config()))
+
+    def test_legendary_forgets_the_game(self):
+        folder = HOME / "Elsewhere/Epic/G"
+        entry = self.game("egs", "app", folder)
+        records = write(core.LEGENDARY_CONFIG_DIR / "installed.json", json.dumps({"app": {"install_path": str(folder)}}))
+        fake_tool("legendary", "print('[cli] CRITICAL: Failed to acquire installed data lock', file=sys.stderr)")
+        with self.assertRaisesRegex(RuntimeError, "data lock"):
+            self.uninstall(entry)
+        self.assertTrue(folder.exists())
+        self.assertIn("egs:app", core.load_library())
+        fake_tool("legendary", f"assert args == ['uninstall', 'app', '-y'], args; Path({str(records)!r}).write_text('{{}}')")
+        self.uninstall(entry)
+        self.assertFalse(folder.exists())
+
+    def test_nile_and_files_already_gone(self):
+        folder = HOME / "Games/Amazon/Title"
+        entry = self.game("amazon", "p1", folder)
+        records = write(core.NILE_CONFIG_DIR / "installed.json", json.dumps([{"id": "p1", "path": str(folder)}]))
+        fake_tool("nile", f"assert args == ['uninstall', 'p1'], args; Path({str(records)!r}).write_text('[]')")
+        shutil.rmtree(folder)
+        self.uninstall(entry)
+        self.assertEqual(core.load_library(), {})
+
+    def test_running_game(self):
+        entry = self.game("gog", "1", HOME / "Games/GOG/1")
+        proc = subprocess.Popen(["sleep", "30"], env={**os.environ, "WINEPREFIX": entry.prefix_path})
+        try:
+            time.sleep(0.1)
+            with self.assertRaisesRegex(RuntimeError, "is running"):
+                self.uninstall(entry)
+        finally:
+            proc.kill()
+            proc.wait()
+        self.uninstall(entry)
+
+    def test_steam_shortcut_goes_too(self):
+        entry = self.game("gog", "1", HOME / "Games/GOG/1")
+        kept = self.game("gog", "2", HOME / "Games/GOG/2", "Kept")
+        names = lambda: [steam.get_field(v, "AppName") for _k, _n, v in steam.get_field(steam.read_shortcuts(
+            steam.steam_config_dir(core.load_config()) / "shortcuts.vdf"), "shortcuts")]
+        with mock.patch.object(steam, "steam_running", return_value=False):
+            steam.add_to_steam(entry.key)
+            steam.add_to_steam(kept.key)
+        with mock.patch.object(steam, "steam_running", return_value=True):
+            self.assertIn("exit Steam", self.uninstall(entry))
+        self.assertEqual(names(), ["Game", "Kept"])
+        with mock.patch.object(steam, "steam_running", return_value=False):
+            steam.flush_pending()
+        self.assertEqual(names(), ["Kept"])
+        self.assertEqual(steam.pending_keys(), [])
 
 
 class DownloadTests(Base):

@@ -16,6 +16,7 @@ The screenshots use sample games with placeholder art.
 - `dummylauncher_art.py` — finds and caches game art.
 - `dummylauncher_accounts.py` — signs in to stores and lists your games.
 - `dummylauncher_downloads.py` — installs from stores that offer plain downloads, and sets up stores' own apps.
+- `dummylauncher_uninstall.py` — deletes games it installed.
 - `dummylauncher_jobs.py` — the download queue.
 - `dummylauncher_ui.py` — the web page, in the colours of SteamOS's Vapor theme.
 - `build_appimage.sh` — builds `DummyLauncher-x86_64.AppImage`.
@@ -54,7 +55,9 @@ Sign in under **Stores**. The store's own page opens in a window, and DummyLaunc
 | Ubisoft Connect, EA, Battle.net | Yes | In the store's own Windows app, which DummyLauncher sets up |
 | Rockstar, Riot, Paradox | No, they offer no way to list them | In the store's own Windows app |
 
-If Epic's page says "Incorrect response", its bot check has turned the window away. Click **Not working? Sign in with your web browser** at the top of that window.
+Epic is the exception: its bot check refuses sign-in windows inside other apps, so you sign in with your web browser and copy the text it shows. DummyLauncher picks it up from the clipboard.
+
+To delete a game, use **⋯ > Uninstall**. Its saves and settings are kept unless you tick the box. Games you added yourself can only be removed from the library; their files stay.
 
 These stores have no official public API for this, so a change on their side can break signing in or listing games until DummyLauncher is updated. How each one works comes from legendary, gogdl, nile, [Heroic](https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher), [Lutris](https://github.com/lutris/lutris) and [Playnite](https://github.com/JosefNemec/PlayniteExtensions).
 

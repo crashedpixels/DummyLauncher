@@ -333,6 +333,7 @@ class GameEntry:
     extra_env: Dict[str, str] = field(default_factory=dict)
     art: Dict[str, str] = field(default_factory=dict)
     prefix_initialized: bool = False
+    installed_here: bool = False  # we downloaded it, so we may delete it
 
 
 def default_config() -> Dict:

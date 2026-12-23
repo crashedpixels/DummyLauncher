@@ -64,16 +64,13 @@ class Page(QWebEnginePage):
 class StorePage(QWebEnginePage):
     """A store's website. It has no access to our own page or its token."""
 
-    going = Signal(QUrl)  # also for addresses that aren't opened, such as localhost after an Epic sign-in
-
+    going = Signal(QUrl)
     def __init__(self, profile, parent, windows) -> None:
         super().__init__(profile, parent)
         self.windows = windows
         self.setBackgroundColor(QColor(255, 255, 255))
 
     def acceptNavigationRequest(self, url, _type, is_main_frame) -> bool:
-        if is_main_frame:
-            self.going.emit(url)
         return url.scheme() == "https" or (not is_main_frame and url.scheme() in ("about", "data", "blob")) or url.toString() == "about:blank"
 
     def createWindow(self, _type):  # such as "Sign in with Google"
@@ -151,11 +148,10 @@ class Windows(QObject, accounts.Browser):
         except TimeoutError as exc:
             raise RuntimeError("The store's page took too long to answer. Try again.") from exc
 
-    def profile(self, store: str, keep: bool, user_agent: str = "") -> QWebEngineProfile:
+    def profile(self, store: str, keep: bool) -> QWebEngineProfile:
         # Some sign-in pages refuse embedded browsers by name. This is an ordinary Chromium.
-        agent = user_agent or re.sub(r" ?QtWebEngine/\S+", "", QWebEngineProfile.defaultProfile().httpUserAgent())
+        agent = re.sub(r" ?QtWebEngine/\S+", "", QWebEngineProfile.defaultProfile().httpUserAgent())
         if keep and store in self.profiles:
-            self.profiles[store].setHttpUserAgent(agent)
             return self.profiles[store]
         if keep:
             SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
@@ -176,7 +172,7 @@ class Windows(QObject, accounts.Browser):
 
     def sign_in(self, store: str, name: str, page: accounts.SignInPage) -> str:
         def start(future: Future) -> None:
-            window = StoreWindow(self, self.profile(store, page.keep, page.user_agent), self.main)
+            window = StoreWindow(self, self.profile(store, page.keep), self.main)
             window.setWindowTitle(f"Sign in to {name}")
             done = re.compile(page.done)
 
@@ -200,7 +196,6 @@ class Windows(QObject, accounts.Browser):
 
             timer.timeout.connect(check)
             window.page.urlChanged.connect(moved)
-            window.page.going.connect(lambda url: None if page.result else moved(url))
             window.closed.connect(lambda: future.done() or future.set_exception(RuntimeError("Sign-in was cancelled.")))
             if page.hint:
                 window.add_hint(page.hint)
@@ -217,19 +212,29 @@ class Windows(QObject, accounts.Browser):
                 window.box.insertLayout(2, row)
                 box.setFocus()
 
-            def use_browser() -> None:
-                trouble.deleteLater()
-                window.add_hint(page.browser_hint)
-                add_paste_box()
-                QDesktopServices.openUrl(QUrl(page.browser_url))
+            if page.copied:
+                window.view.hide()
+                window.address.hide()
+                window.box.addStretch(1)
+                window.resize(460, 300)
+                if not QDesktopServices.openUrl(QUrl(page.url)):
+                    window.add_hint("No web browser could be opened. Open one yourself and go to " + page.url)
+                again = QPushButton("Open the browser again", window)
+                again.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(page.url)))
+                window.box.addWidget(again)
+                clipboard, before = QApplication.clipboard(), QApplication.clipboard().text()
 
-            if page.browser_url:
-                trouble = QPushButton("Not working? Sign in with your web browser", window)
-                trouble.clicked.connect(use_browser)
-                window.box.insertWidget(1, trouble)
-            elif page.paste:
+                def look() -> None:  # some desktops only show us the clipboard while this window is in front
+                    text = clipboard.text()
+                    if text != before and re.search(page.copied, text):
+                        finish(text)
+
+                timer.timeout.connect(look)
+                timer.start(500)
+            else:
+                window.page.load(QUrl(page.url))
+            if page.paste:
                 add_paste_box()
-            window.page.load(QUrl(page.url))
             window.show()
             window.activateWindow()
 

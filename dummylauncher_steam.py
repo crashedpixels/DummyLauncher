@@ -383,6 +383,16 @@ def write_shortcut(config_dir: Path, item: Shortcut) -> None:
     write_shortcuts(path, root)
 
 
+def delete_shortcut(config_dir: Path, key: str) -> None:
+    path = config_dir / "shortcuts.vdf"
+    root = read_shortcuts(path)
+    shortcuts: Node = get_field(root, "shortcuts")
+    node = find_shortcut(shortcuts, shortcut_appid(key))
+    if node is not None:
+        shortcuts[:] = [item for item in shortcuts if item[2] is not node]
+        write_shortcuts(path, root)
+
+
 # ---------------------------------------------------------------------------
 # Queue
 # ---------------------------------------------------------------------------
@@ -393,7 +403,7 @@ def pending_keys() -> List[str]:
 
 
 def flush_pending() -> List[str]:
-    """Write waiting shortcuts if Steam is closed. Returns the titles added."""
+    """Write waiting shortcuts, and delete those of removed games, if Steam is closed. Returns the titles added."""
     if not pending_keys() or steam_running():
         return []
     added = []
@@ -404,6 +414,8 @@ def flush_pending() -> List[str]:
             if item:
                 write_shortcut(config_dir, item)
                 added.append(item.title)
+            else:
+                delete_shortcut(config_dir, key)
             core.save_user_json(PENDING_PATH, {"keys": [k for k in pending_keys() if k != key]})
     return added
 
@@ -420,6 +432,22 @@ def move_old_data() -> None:
     ours = [k for k in (APP_KEY, *core.load_library()) if find_shortcut(shortcuts, shortcut_appid(k)) is not None]
     with core.data_lock():
         core.save_user_json(PENDING_PATH, {"keys": list(dict.fromkeys([*pending_keys(), *ours]))})
+
+
+def remove_from_steam(key: str) -> str:
+    """Delete a removed game's shortcut now, or once Steam is closed. Returns a message, if there's anything to say."""
+    with core.data_lock():
+        waiting = [k for k in pending_keys() if k != key]
+        core.save_user_json(PENDING_PATH, {"keys": waiting})
+        try:
+            path = steam_config_dir(core.load_config()) / "shortcuts.vdf"
+        except RuntimeError:
+            return ""  # no Steam
+        if find_shortcut(get_field(read_shortcuts(path), "shortcuts"), shortcut_appid(key)) is None:
+            return ""
+        core.save_user_json(PENDING_PATH, {"keys": [*waiting, key]})
+    flush_pending()
+    return "Its Steam shortcut goes away once you exit Steam with DummyLauncher open." if key in pending_keys() else ""
 
 
 def add_to_steam(key: str) -> str:

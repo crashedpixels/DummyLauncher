@@ -31,6 +31,7 @@ import dummylauncher_core as core
 import dummylauncher_downloads as downloads
 import dummylauncher_jobs as jobs
 import dummylauncher_steam as steam
+import dummylauncher_uninstall as uninstall
 from dummylauncher_ui import APP_HTML
 
 
@@ -334,7 +335,7 @@ def api_games(body: Dict) -> Dict:
         updated[store] = saved["updated"]
         owned += [{"store": store, "id": g["id"], "title": g["title"], "image": g["image"], "key": core.game_key(store, g["id"])}
                   for g in saved["games"] if core.game_key(store, g["id"]) not in library]
-    return {"games": [asdict(g) for g in library.values()], "owned": owned, "updated": updated}
+    return {"games": [{**asdict(g), "can_uninstall": uninstall.game_folder(g, cfg) is not None} for g in library.values()], "owned": owned, "updated": updated}
 
 
 def api_storefronts(body: Dict) -> Dict:
@@ -516,9 +517,14 @@ def api_log(body: Dict) -> Dict:
 
 
 def api_delete(body: Dict) -> Dict:
-    with core.edit_library() as library:
-        library.pop(text(body, "key"), None)
-    return {"ok": True}
+    return {"ok": True, "message": uninstall.remove(get_game(body), "Removed from your library.")}
+
+
+def api_uninstall(body: Dict) -> Dict:
+    entry = get_game(body)
+    if any(j["key"] == entry.key and j["state"] in (jobs.WAITING, jobs.RUNNING) for j in jobs.queue.list()):
+        raise RuntimeError(f"{entry.title} is being installed. Stop that first.")
+    return {"ok": True, "message": uninstall.uninstall(entry, core.load_config(), body.get("delete_saves") is True)}
 
 
 def api_init_fix(body: Dict) -> Dict:
@@ -655,6 +661,7 @@ POST_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
     "/api/games/launch": api_launch,
     "/api/games/log": api_log,
     "/api/games/delete": api_delete,
+    "/api/games/uninstall": api_uninstall,
     "/api/games/init-fix": api_init_fix,
     "/api/games/scan-heroic": api_scan_heroic,
     "/api/steam/add-app": api_steam_add_app,

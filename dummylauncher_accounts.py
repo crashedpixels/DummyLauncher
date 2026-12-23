@@ -39,9 +39,7 @@ class SignInPage:
     keep: bool = False  # keep the session on disk, for stores whose lists are read as web pages
     hint: str = ""
     paste: str = ""  # label for a box where the user can paste the value instead
-    user_agent: str = ""  # empty = an ordinary browser's
-    browser_url: str = ""  # the same sign-in for the user's web browser, if the store refuses our window
-    browser_hint: str = ""
+    copied: str = ""  # sign in with the user's web browser instead; matches the text they copy from it
 
 
 class Browser:
@@ -142,25 +140,26 @@ def _list(value: Any) -> List[Any]:
 # ---------------------------------------------------------------------------
 
 EPIC_REDIRECT = "https://www.epicgames.com/id/api/redirect"
-# Epic's bot check turns away most embedded browsers. This address and name are the ones Heroic uses.
-EPIC_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) EpicGamesLauncher"
+EPIC_CODE = r'[?&]code=([0-9A-Za-z]+)|"?authorizationCode"?\s*:?\s*"([0-9A-Za-z]+)"|^\W*([0-9a-f]{32})\W*$'
 EPIC_CLIENT = "34a02cf8f4414e29b15921876da36f9a"  # Epic's own launcher; the one legendary signs in as
 
 
 def epic_page(cfg: Dict) -> SignInPage:
     _tool("legendary", cfg)
     back = urllib.parse.quote(f"{EPIC_REDIRECT}?clientId={EPIC_CLIENT}&responseType=code", safe="")
+    # Epic's bot check refuses sign-in windows inside other apps, so this happens in the user's own browser.
     return SignInPage(
-        "https://www.epicgames.com/id/login?responseType=code", r"^https?://localhost(:\d+)?/.*[?&]code=", keep=True,
-        user_agent=EPIC_USER_AGENT, browser_url=f"https://www.epicgames.com/id/login?redirectUrl={back}", paste="Paste it here",
-        browser_hint="Sign in to Epic in your web browser. It then shows a short page of text with an authorizationCode. "
-                     "Copy all of it into this box:",
+        f"https://www.epicgames.com/id/login?redirectUrl={back}", r"(?!)", copied=EPIC_CODE,
+        hint="1. Sign in to Epic in the web browser that just opened.\n\n"
+             "2. You'll see a short page of text. Select all of it (Ctrl+A) and copy it (Ctrl+C).\n\n"
+             "3. Come back to this window. It notices the copied text and finishes by itself.",
+        paste="Or paste the text here",
     )
 
 
 def epic_finish(value: str, cfg: Dict) -> None:
-    """value is the address Epic returned to, or what the user pasted: the page's text or just the code."""
-    found = re.search(r'[?&]code=([0-9A-Za-z]+)|"authorizationCode"\s*:\s*"([0-9A-Za-z]+)"|^\W*([0-9A-Za-z]{32})\W*$', value)
+    """value is what the user copied: the page's text, or just the code."""
+    found = re.search(EPIC_CODE, value)
     if not found:
         raise RuntimeError("Epic didn't give a sign-in code. Try again.")
     code = next(filter(None, found.groups()))

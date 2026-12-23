@@ -19,6 +19,7 @@ import dummylauncher_accounts as accounts
 import dummylauncher_core as core
 import dummylauncher_downloads as downloads
 import dummylauncher_steam as steam
+import dummylauncher_uninstall as uninstall
 
 SHOWN_ENV = (
     "WINEPREFIX", "STEAM_COMPAT_DATA_PATH", "GAMEID", "UMU_ID", "SteamAppId", "STEAM_COMPAT_APP_ID",
@@ -183,6 +184,8 @@ def cmd_install(args: argparse.Namespace) -> int:
         print("[dry-run] would add the game to Steam")
     else:
         key = core.game_key(store, args.app_id)
+        with core.edit_library() as library:
+            library[key].installed_here = True
         if not args.offline:
             print("Getting art...")
             art.pull_and_save(core.load_library()[key], cfg)
@@ -190,6 +193,11 @@ def cmd_install(args: argparse.Namespace) -> int:
             print(steam.add_to_steam(key))
         except (RuntimeError, OSError) as exc:
             core.warn(f"installed, but not added to Steam: {exc}")
+    return 0
+
+
+def cmd_uninstall(args: argparse.Namespace) -> int:
+    print(uninstall.uninstall(find_entry(args.key), core.load_config(), args.delete_saves))
     return 0
 
 
@@ -326,6 +334,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("extra_args", nargs="*")
     p = command("setup-client", cmd_setup_client, "Download and install a store's own Windows app.")
     p.add_argument("store", choices=clients)
+
+    p = command("uninstall", cmd_uninstall, "Delete a game installed with this launcher.")
+    p.add_argument("key")
+    p.add_argument("--delete-saves", action="store_true", help="Also delete its Windows folder, which holds saves and settings.")
 
     command("list", cmd_list, "List hooked games.")
 
