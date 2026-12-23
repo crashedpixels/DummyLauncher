@@ -268,6 +268,10 @@ class Windows(QObject, accounts.Browser):
                 NO_AT_BRIDGE="1", WEBKIT_DISABLE_DMABUF_RENDERER="1", WEBKIT_DISABLE_COMPOSITING_MODE="1",
             )
             try:
+                ctypes.CDLL("libwayland-server.so.0")
+            except OSError:
+                env["LD_LIBRARY_PATH"] = str(SIGNIN_WINDOW.parent / "fallback")
+            try:
                 proc = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log)
             except OSError as exc:
                 core.warn(f"The sign-in window didn't start: {exc}")
