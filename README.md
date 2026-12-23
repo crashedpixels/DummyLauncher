@@ -45,6 +45,9 @@ python3 dummylauncher.py launch none:Portal -- -windowed     # game arguments go
 python3 dummylauncher.py override none MyGame umu-starcitizen
 ```
 
+## DummyPSC
+With [DummyPSC](https://github.com/crashedpixels/DummyPSC) open, each game can use its own controller settings: choose **⋯ → Controller settings** on the game to show it a PlayStation or Xbox controller, or to set a lightbar color. They're set before the game starts and put back when it ends, unless you changed them yourself meanwhile. DummyPSC must use its normal port, 8741.
+
 ## DummyDeck
 [DummyDeck](https://github.com/crashedpixels/DummyDeck) can start your games from a pad on your phone. Open DummyLauncher once, then turn on **DummyLauncher** in DummyDeck's Integrations. DummyDeck reads `library.json` and `cli.json` (how to run the command line) in `~/.config/dummylauncher`. If you move DummyLauncher, open it once more to update `cli.json`.
 

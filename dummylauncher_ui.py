@@ -215,6 +215,14 @@ APP_HTML = r"""<!DOCTYPE html>
   <h2 id="log-title"></h2><pre id="log-text"></pre>
   <form method="dialog" class="bar"><button class="btn">Close</button></form>
 </dialog>
+<dialog id="controller-dialog">
+  <h2 id="controller-title"></h2>
+  <p>Used while the game runs, then put back. Needs DummyPSC open on this computer.</p>
+  <label class="field">The game sees<select id="controller-mode"><option value="">No change</option><option value="sony">A PlayStation controller</option><option value="xbox">An Xbox controller</option></select></label>
+  <label class="check"><input type="checkbox" id="controller-lit"> Set the lightbar color</label>
+  <input type="color" id="controller-color" aria-label="Lightbar color">
+  <form method="dialog" class="bar"><button class="btn">Cancel</button><button class="btn primary" value="yes">Save</button></form>
+</dialog>
 <dialog id="remove-dialog">
   <h2 id="remove-title"></h2>
   <p>DummyLauncher didn't install this game, so its files and saves stay on your computer.</p>
@@ -298,6 +306,7 @@ function installedCard(g) {
         <button class="btn primary" data-act="play" data-key="${esc(g.key)}">Play</button>
         <details class="menu"><summary class="btn" aria-label="More options for ${esc(g.title)}">⋯</summary><div>
           <button class="plain" data-act="getArt" data-key="${esc(g.key)}">Update art</button>
+          <button class="plain" data-act="controller" data-key="${esc(g.key)}">Controller settings</button>
           <button class="plain" data-act="log" data-key="${esc(g.key)}">View log</button>
           ${g.umu_id ? `<button class="plain" data-act="fixFile" data-key="${esc(g.key)}">Create custom fix file</button>` : ''}
           ${g.can_uninstall ? `<button class="plain" data-act="uninstall" data-key="${esc(g.key)}">Uninstall</button>`
@@ -505,6 +514,20 @@ const ACTIONS = {
     $('log-title').textContent = `Last run of ${S.games.find(g => g.key === d.key)?.title}`;
     $('log-text').textContent = r.log || 'This game hasn\'t been run yet.';
     $('log-dialog').showModal();
+  },
+  controller: d => {
+    const box = $('controller-dialog'), g = S.games.find(g => g.key === d.key), now = g.controller || {};
+    $('controller-title').textContent = `Controller for ${g.title}`;
+    $('controller-mode').value = now.output_mode || '';
+    $('controller-lit').checked = !!now.lightbar_color;
+    $('controller-color').value = now.lightbar_color || '#ff8800';
+    $('controller-color').oninput = () => { $('controller-lit').checked = true; };
+    box.returnValue = '';
+    box.onclose = () => { if (box.returnValue === 'yes') run(async () => {
+      const r = await api('/api/games/controller', { key: d.key, mode: $('controller-mode').value, color: $('controller-lit').checked ? $('controller-color').value : '' });
+      await loadGames(); toast(r.message);
+    }); };
+    box.showModal();
   },
   fixFile: async d => toast(`Your fix file is ready to edit: ${(await api('/api/games/init-fix', { key: d.key })).path}`),
   uninstall: d => {

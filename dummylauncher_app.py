@@ -27,6 +27,7 @@ from typing import Callable, Dict, List, Optional
 
 import dummylauncher_accounts as accounts
 import dummylauncher_art as art
+import dummylauncher_controller as controller
 import dummylauncher_core as core
 import dummylauncher_downloads as downloads
 import dummylauncher_jobs as jobs
@@ -531,6 +532,14 @@ def api_init_fix(body: Dict) -> Dict:
     return {"ok": True, "path": str(core.write_localfix_stub(get_game(body)))}
 
 
+def api_controller(body: Dict) -> Dict:
+    settings = controller.clean(text(body, "mode"), text(body, "color"))
+    key = get_game(body).key
+    with core.edit_library() as library:
+        library[key].controller = settings
+    return {"ok": True, "message": "Saved. It's used the next time you start the game." if settings else "The controller stays as it is for this game."}
+
+
 def api_fetch_art(body: Dict) -> Dict:
     entry = get_game(body)
     found, problem = art.pull_and_save(entry, core.load_config())
@@ -663,6 +672,7 @@ POST_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
     "/api/games/delete": api_delete,
     "/api/games/uninstall": api_uninstall,
     "/api/games/init-fix": api_init_fix,
+    "/api/games/controller": api_controller,
     "/api/games/scan-heroic": api_scan_heroic,
     "/api/steam/add-app": api_steam_add_app,
     "/api/art/fetch": api_fetch_art,

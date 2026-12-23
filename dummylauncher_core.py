@@ -335,6 +335,7 @@ class GameEntry:
     proton_path: Optional[str] = None
     launch_args: List[str] = field(default_factory=list)
     extra_env: Dict[str, str] = field(default_factory=dict)
+    controller: Dict[str, str] = field(default_factory=dict)  # DummyPSC settings while it runs
     art: Dict[str, str] = field(default_factory=dict)
     prefix_initialized: bool = False
     installed_here: bool = False  # we downloaded it, so we may delete it
@@ -1111,13 +1112,14 @@ def make_entry(
 
 
 def save_entry(entry: GameEntry) -> None:
-    """Add to the library. Re-adding a game keeps its custom arguments, environment and art."""
+    """Add to the library. Re-adding a game keeps its custom arguments, environment, controller settings and art."""
     ensure_dirs()
     with edit_library() as library:
         old = library.get(entry.key)
         if old:
             entry.launch_args = entry.launch_args or old.launch_args
             entry.extra_env = entry.extra_env or old.extra_env
+            entry.controller = entry.controller or old.controller
             entry.prefix_path = old.prefix_path
             entry.prefix_initialized = old.prefix_initialized
             if old.umu_id == entry.umu_id:

@@ -16,6 +16,7 @@ from typing import List, Optional
 
 import dummylauncher_art as art
 import dummylauncher_accounts as accounts
+import dummylauncher_controller as controller
 import dummylauncher_core as core
 import dummylauncher_downloads as downloads
 import dummylauncher_steam as steam
@@ -217,7 +218,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
         print_run(run)
         return 0
     Path(entry.prefix_path).mkdir(parents=True, exist_ok=True)
-    with core.mark_running(entry):
+    with core.mark_running(entry), controller.settings_for(entry):
         return subprocess.run(run.cmd, env=run.env, cwd=run.cwd, check=False).returncode
 
 
