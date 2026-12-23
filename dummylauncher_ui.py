@@ -64,6 +64,12 @@ APP_HTML = r"""<!DOCTYPE html>
   .game-info { padding: 11px 12px 12px; }
   .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .game .bar { margin-top: 10px; flex-wrap: nowrap; } .game .primary { flex: 1; }
+  .game { content-visibility: auto; contain-intrinsic-size: auto 390px; } .game:has(.menu[open]) { content-visibility: visible; }
+  .game.owned .cover img { filter: saturate(.55) brightness(.75); } .game.owned:hover .cover img { filter: none; }
+  .filters { margin-bottom: 18px; } .filters input { flex: 1; min-width: 200px; } .filters select { width: auto; }
+  .chip { border: 1px solid var(--border); border-radius: 16px; background: none; padding: 5px 13px; color: var(--muted); cursor: pointer; }
+  .chip:hover { color: var(--text); border-color: var(--focus); } .chip[aria-pressed=true] { background: var(--selected); border-color: var(--selected); color: var(--text); }
+  progress { width: 100%; height: 6px; display: block; margin-top: 6px; } .notice { border-left: 4px solid var(--warn); padding: 12px 16px; }
   .menu { position: relative; } .menu summary { list-style: none; } .menu summary::-webkit-details-marker { display: none; }
   .menu div { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 5; width: 200px; padding: 5px; background: var(--raised); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
   .menu .plain { color: var(--text); } .menu .plain:hover { background: var(--selected); }
@@ -103,7 +109,6 @@ APP_HTML = r"""<!DOCTYPE html>
   <div class="brand">DummyLauncher</div>
   <nav>
     <button data-view="library" aria-current="page">Library</button>
-    <button data-view="install">Install Games</button>
     <button data-view="stores">Stores</button>
     <button data-view="add">Add a Game</button>
     <button data-view="matcher">Game Matching</button>
@@ -121,35 +126,21 @@ APP_HTML = r"""<!DOCTYPE html>
       <div class="bar">
         <button class="btn" data-act="importHeroic">Import from Heroic</button>
         <button class="btn" data-act="getAllArt">Get missing art</button>
-        <button class="btn primary" data-view="install">Install a game</button>
+        <button class="btn" id="refresh-all" data-act="refreshAll">Refresh games</button>
       </div>
+    </div>
+    <div class="panel list" id="jobs" hidden></div>
+    <div id="notices"></div>
+    <div class="bar filters" id="filters">
+      <div class="bar" id="store-chips"></div>
+      <input id="search" type="search" placeholder="Search your games" aria-label="Search your games">
+      <select id="show" aria-label="Show"><option value="all">All games</option><option value="installed">Installed</option><option value="owned">Not installed</option></select>
     </div>
     <div id="games"></div>
   </section>
 
-  <section id="view-install" hidden>
-    <div class="head">
-      <div><h1>Install Games</h1><p>Installed games are added to your library and to Steam.</p></div>
-    </div>
-    <div class="tabs" id="install-tabs"></div>
-    <div class="bar" id="owned-tools" style="margin-bottom:12px">
-      <input id="owned-search" type="search" placeholder="Search your games" aria-label="Search your games" style="flex:1; min-width:180px">
-      <span class="muted small" id="owned-count"></span>
-      <button class="btn" data-act="refreshOwned">Refresh list</button>
-    </div>
-    <div class="panel list" id="owned"></div>
-    <details class="more panel" id="by-id">
-      <summary>Install by ID</summary>
-      <div class="form">
-        <label class="field">Game ID <small id="id-help"></small><input id="inst-id"></label>
-        <label class="field">Game title <small>(optional, helps find the right fixes)</small><input id="inst-title"></label>
-        <div class="wide"><button class="btn primary" data-act="installById">Install</button></div>
-      </div>
-    </details>
-  </section>
-
   <section id="view-stores" hidden>
-    <div class="head"><div><h1>Stores</h1><p>Sign in to stores, and set up the ones that need their own Windows app.</p></div></div>
+    <div class="head"><div><h1>Stores</h1><p>Sign in to a store, and its games appear in your library. You sign in on the store's own page; DummyLauncher never sees your password.</p></div></div>
     <div id="stores"></div>
   </section>
 
@@ -176,6 +167,15 @@ APP_HTML = r"""<!DOCTYPE html>
       </details>
       <div class="wide"><button class="btn primary" data-act="addGame">Add to library</button></div>
     </div>
+    <details class="more panel">
+      <summary>Install by store ID, for a game missing from your library</summary>
+      <div class="form">
+        <label class="field">Store<select id="inst-store"></select></label>
+        <label class="field">Game ID <small id="id-help"></small><input id="inst-id"></label>
+        <label class="field">Game title <small>(optional, helps find the right fixes)</small><input id="inst-title"></label>
+        <div class="wide"><button class="btn primary" data-act="installById">Install</button></div>
+      </div>
+    </details>
   </section>
 
   <section id="view-matcher" hidden>
@@ -231,15 +231,20 @@ APP_HTML = r"""<!DOCTYPE html>
     <button class="btn primary" id="use-folder" data-act="useFolder">Use this folder</button>
   </div>
 </dialog>
+<dialog id="quit-dialog">
+  <h2>A game is still installing</h2>
+  <p>Quitting stops it. You can continue it later by installing it again.</p>
+  <form method="dialog" class="bar"><button class="btn">Cancel</button><button class="btn danger" value="yes">Quit anyway</button></form>
+</dialog>
 <div id="toast" role="status" hidden></div>
 
 <script>
 const TOKEN = '__TOKEN__';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const S = { games: [], stores: [], protons: [], doctor: {}, config: {}, owned: {}, tab: 'egs', view: 'library', stopped: false };
-const ID_HELP = { egs: '(Epic\'s app name)', gog: '(the number on gogdb.org)', amazon: '(Amazon\'s product ID)', itchio: '(user/game:channel)' };
-const TOOL_USE = { 'umu-run': 'Runs games with their fixes', legendary: 'Epic Games', gogdl: 'GOG', lgogdownloader: 'GOG (alternative)', nile: 'Amazon Games', butler: 'itch.io' };
+const S = { games: [], stores: [], protons: [], doctor: {}, config: {}, owned: [], updated: {}, jobs: [], problems: {}, syncing: new Set(), signing: new Set(), store: '', view: 'library', stopped: false };
+const ID_HELP = { egs: '(Epic\'s app name)', gog: '(the number on gogdb.org)', amazon: '(Amazon\'s product ID)', itchio: '(itch.io\'s game number)', zoomplatform: '(ZOOM\'s game number)' };
+const TOOL_USE = { 'umu-run': 'Runs games with their fixes', legendary: 'Epic Games', gogdl: 'GOG', nile: 'Amazon Games' };
 
 function toast(message, bad = false) {
   const el = $('toast');
@@ -269,18 +274,17 @@ function show(view) {
     if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   scrollTo(0, 0);
-  if (view === 'install') loadOwned();
 }
 
 const store = id => S.stores.find(s => s.id === id);
 const img = (url, name) => url ? `<img src="${esc(url)}" alt="" data-alt="${esc(name)}" loading="lazy">` : esc(name);
 
-function renderGames() {
-  const n = S.games.length;
-  $('library-count').textContent = n ? `${n} game${n === 1 ? '' : 's'}` : '';
-  $('games').className = n ? 'games' : 'panel empty';
-  $('games').innerHTML = n ? S.games.map(g => `<article class="game">
-    <div class="cover">${img(g.art.cover || g.art.header, g.title.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase())}</div>
+const initials = title => title.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+const jobFor = key => S.jobs.find(j => j.key === key && (j.state === 'waiting' || j.state === 'running'));
+
+function installedCard(g) {
+  return `<article class="game">
+    <div class="cover">${img(g.art.cover || g.art.header, initials(g.title))}</div>
     <div class="game-info">
       <div class="name" title="${esc(g.title)}">${esc(g.title)}</div>
       <div class="muted small">${esc(store(g.store)?.short || 'Added by you')}${g.umu_id ? '' : ' · No match'}</div>
@@ -293,27 +297,76 @@ function renderGames() {
           <button class="plain" data-act="remove" data-key="${esc(g.key)}">Remove from library</button>
         </div></details>
       </div>
-    </div></article>`).join('')
-    : `<h2>No games yet</h2><p>Install a game from a store you use, add one that's already on this computer, or import your games from Heroic.</p>
-       <button class="btn primary" data-view="install">Install a game</button> <button class="btn" data-view="add">Add a game</button>`;
+    </div></article>`;
+}
+
+function ownedCard(g) {
+  const s = store(g.store), job = jobFor(g.key);
+  const button = s?.kind === 'client'
+    ? `<button class="btn" data-act="runClient" data-id="${esc(g.store)}" data-game="${esc(g.id)}">Open in ${esc(s.short)}</button>`
+    : `<button class="btn" data-act="install" data-store="${esc(g.store)}" data-id="${esc(g.id)}" data-title="${esc(g.title)}" data-key="${esc(g.key)}" ${job ? 'disabled' : ''}>${job ? jobLabel(job) : 'Install'}</button>`;
+  return `<article class="game owned">
+    <div class="cover">${img(g.image, initials(g.title))}</div>
+    <div class="game-info"><div class="name" title="${esc(g.title)}">${esc(g.title)}</div>
+      <div class="muted small">${esc(s?.short || '')}</div><div class="bar">${button.replace('class="btn"', 'class="btn" style="flex:1"')}</div></div></article>`;
+}
+
+const jobLabel = j => j.state === 'waiting' ? 'Waiting' : j.percent !== null ? `${Math.floor(j.percent)}%` : 'Installing';
+
+function renderGames() {
+  const all = [...S.games.map(g => ({ ...g, here: true })), ...S.owned].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }));
+  const stores = S.stores.filter(s => all.some(g => g.store === s.id));
+  if (S.store && !all.some(g => g.store === S.store)) S.store = '';
+  $('store-chips').innerHTML = [['', 'All'], ...stores.map(s => [s.id, s.short])].map(([id, name]) =>
+    `<button class="chip" data-act="filterStore" data-id="${esc(id)}" aria-pressed="${id === S.store}">${esc(name)}</button>`).join('');
+  $('filters').hidden = !all.length;
+  $('refresh-all').hidden = !S.stores.some(s => s.authenticated);
+  const words = $('search').value.trim().toLowerCase(), show = $('show').value;
+  const list = all.filter(g => (!S.store || g.store === S.store) && (show === 'all' || (show === 'installed') === !!g.here) && g.title.toLowerCase().includes(words));
+  const count = n => `${n} game${n === 1 ? '' : 's'}`;
+  $('library-count').textContent = !all.length ? '' : list.length === all.length ? `${count(all.length)}, ${S.games.length} installed` : `${list.length} of ${count(all.length)}`;
+  $('games').className = list.length ? 'games' : 'panel empty';
+  const html = list.length ? list.map(g => g.here ? installedCard(g) : ownedCard(g)).join('')
+    : all.length ? '<p>No games match.</p>'
+    : S.syncing.size ? '<h2>Getting your games…</h2><p>This can take a few minutes the first time.</p>'
+    : S.stores.some(s => s.authenticated) ? '<h2>No games found</h2><p>None of your accounts has Windows games. If you just bought one, click Refresh games.</p>'
+    : `<h2>Sign in to see your games</h2><p>Your games from every store you sign in to appear here together. You can also add games that are already on this computer.</p>
+       <button class="btn primary" data-view="stores">Sign in to a store</button> <button class="btn" data-view="add">Add a game</button>`;
+  if (html !== renderGames.last) $('games').innerHTML = renderGames.last = html;  // redrawing closes menus
+}
+
+function renderNotices() {
+  const syncing = [...S.syncing].map(id => store(id)?.short).join(', ');
+  $('notices').innerHTML = (syncing ? `<p class="muted" role="status" style="margin-bottom:12px">Getting games from ${esc(syncing)}…</p>` : '')
+    + Object.entries(S.problems).map(([id, message]) => `<div class="panel notice bar"><span style="flex:1"><b>${esc(store(id).name)}:</b> ${esc(message)}</span>
+      ${/sign in/i.test(message) ? `<button class="btn" data-act="login" data-id="${esc(id)}">Sign in</button>` : `<button class="btn" data-act="refreshOne" data-id="${esc(id)}">Try again</button>`}</div>`).join('');
+}
+
+function renderJobs() {
+  $('jobs').hidden = !S.jobs.length;
+  const busy = j => j.state === 'waiting' || j.state === 'running';
+  $('jobs').innerHTML = S.jobs.map(j => `<div class="row"><div class="grow"><div class="name">${esc(j.title)}</div>
+      <div class="small muted" style="overflow-wrap:anywhere">${esc(j.message)}${j.percent !== null && busy(j) ? ` · ${j.percent.toFixed(0)}%` : ''}${j.eta && busy(j) ? ` · ${esc(j.eta)} left` : ''}</div>
+      ${j.state === 'running' ? `<progress max="100" ${j.percent !== null ? `value="${j.percent}"` : ''} aria-label="${esc(j.title)}"></progress>` : ''}</div>
+      ${busy(j) ? `<button class="btn" data-act="cancelJob" data-id="${j.id}">Stop</button>` : `<span class="tag ${j.state === 'done' ? 'ok' : j.state === 'failed' ? 'warn' : ''}">${{ done: 'Done', failed: 'Failed', cancelled: 'Stopped' }[j.state]}</span>`}
+    </div>`).join('') + (S.jobs.length && !S.jobs.some(busy) ? '<div class="row"><button class="btn" data-act="clearJobs">Clear</button></div>' : '');
 }
 
 function storeCard(s) {
   const act = (name, label, extra = '') => `<button class="btn ${extra}" data-act="${name}" data-id="${esc(s.id)}">${label}</button>`;
-  const client = s.client_ready ? act('runClient', 'Open client', 'primary')
-    : (s.client_exe ? act('runClient', 'Run installer', 'primary') : '') + act('download', 'Download', s.client_exe ? '' : 'primary') + act('chooseClient', 'Choose installer');
+  const client = s.client_ready ? act('runClient', 'Open app')
+    : (s.client_exe || s.installer_url ? act('setupClient', 'Set up', s.can_sign_in ? '' : 'primary') : act('download', 'Get installer', 'primary')) + act('chooseClient', 'Choose installer');
+  const games = S.owned.filter(g => g.store === s.id).length + S.games.filter(g => g.store === s.id).length;
   let tag = '', buttons = '', extra = '';
-  if (s.kind === 'cli') {
-    if (!s.cli_installed) tag = `<span class="tag warn">Needs ${esc(s.tools)}</span>`;
-    else {
-      tag = s.authenticated ? '<span class="tag ok">Signed in</span>' : '<span class="tag">Not signed in</span>';
-      buttons = s.authenticated ? act('seeGames', 'See games', 'primary') + act('login', 'Sign in again') : act('login', 'Sign in', 'primary');
-    }
-    if (s.supports_client) extra = `<details class="more small"${s.client_exe ? ' open' : ''}><summary>Use the Windows app instead</summary><div class="bar">${client}</div></details>`;
-  } else if (s.supports_client) {
-    tag = s.client_ready ? '<span class="tag ok">Installed</span>' : s.client_exe ? '<span class="tag warn">Installer chosen</span>' : '<span class="tag">Not installed</span>';
-    buttons = client;
+  if (s.can_sign_in) {
+    tag = s.authenticated ? '<span class="tag ok">Signed in</span>' : '<span class="tag">Not signed in</span>';
+    buttons = s.authenticated ? act('seeGames', games ? `See ${games} game${games === 1 ? '' : 's'}` : 'See games', 'primary') + act('login', 'Sign in again') + act('logout', 'Sign out')
+      : S.signing.has(s.id) ? '<button class="btn primary" disabled>Signing in…</button>' : act('login', 'Sign in', 'primary');
   }
+  if (s.supports_client && s.kind === 'client' && s.can_sign_in)
+    extra = `<div class="small muted">${esc(s.short)} app: ${s.client_ready ? 'installed' : 'not set up yet'}</div><div class="bar" style="margin:0">${client}</div>`;
+  else if (s.supports_client && s.kind === 'client') { tag = s.client_ready ? '<span class="tag ok">Installed</span>' : '<span class="tag">Not installed</span>'; buttons = client; }
+  else if (s.supports_client) extra = `<details class="more small"${s.client_exe ? ' open' : ''}><summary>Use the Windows app instead</summary><div class="bar">${client}</div></details>`;
   return `<div class="panel store"><header>${esc(s.name)}${tag}</header><p class="muted">${esc(s.notes)}</p>
     <div class="bar">${buttons}${act('website', 'Website')}</div>${extra}</div>`;
 }
@@ -321,63 +374,21 @@ function storeCard(s) {
 function renderStores() {
   const group = (title, list) => `<h2>${title}</h2><div class="stores">${list.map(storeCard).join('')}</div>`;
   $('stores').innerHTML =
-    group('Install games right here', S.stores.filter(s => s.kind === 'cli')) +
-    group('Use their own app', S.stores.filter(s => s.kind !== 'cli' && s.supports_client)) +
-    group('Download from their website', S.stores.filter(s => s.kind !== 'cli' && !s.supports_client));
-}
-
-function renderTabs() {
-  $('install-tabs').innerHTML = S.stores.filter(s => s.kind === 'cli').map(s =>
-    `<button data-act="tab" data-id="${esc(s.id)}" aria-pressed="${s.id === S.tab}">${esc(s.short)}</button>`).join('');
-  $('id-help').textContent = ID_HELP[S.tab] || '';
-}
-
-async function loadOwned(refresh = false) {
-  const tab = S.tab, s = store(tab);
-  if (!s) return;
-  const ready = s.cli_installed && s.authenticated && tab !== 'itchio';
-  $('owned-tools').hidden = !ready;
-  if (!ready) {
-    const button = (act, label) => `<button class="btn primary" data-act="${act}" data-id="${esc(tab)}">${label}</button>`;
-    $('owned').innerHTML = `<div class="empty">${
-      !s.cli_installed ? `<h2>${esc(s.name)} needs another tool</h2><p>Install <b>${esc(s.tools)}</b> on this computer, then come back.</p>`
-      : !s.authenticated ? `<h2>Sign in to ${esc(s.name)}</h2><p>Your games will be listed here.</p>${button('login', 'Sign in')}`
-      : '<h2>itch.io games can\'t be listed</h2><p>Use Install by ID below, with the user/game:channel name from the game\'s page.</p>'}</div>`;
-    if (tab === 'itchio' && s.cli_installed && s.authenticated) $('by-id').open = true;
-    return;
-  }
-  if (!S.owned[tab] || refresh) {
-    $('owned-count').textContent = '';
-    $('owned').innerHTML = '<div class="empty"><h2>Getting your games…</h2><p>This can take a few minutes the first time.</p></div>';
-  }
-  try {
-    S.owned[tab] = (await api('/api/owned', { store: tab, refresh })).games;
-    if (S.tab === tab) renderOwned();
-  } catch (e) {
-    if (S.tab !== tab) return;
-    $('owned').innerHTML = `<div class="empty"><h2>Couldn't list your games</h2><p>${esc(e.message)}</p>
-      <button class="btn primary" data-act="refreshOwned">Try again</button> <button class="btn" data-act="login" data-id="${esc(tab)}">Sign in again</button></div>`;
-  }
-}
-
-function renderOwned() {
-  const all = S.owned[S.tab] || [], words = $('owned-search').value.trim().toLowerCase();
-  const games = all.filter(g => g.title.toLowerCase().includes(words));
-  $('owned-count').textContent = words ? `${games.length} of ${all.length}` : `${all.length} game${all.length === 1 ? '' : 's'}`;
-  $('owned').innerHTML = games.map(g => `<div class="row"><div class="thumb">${img(g.image, g.title[0])}</div>
-    <div class="grow name" title="${esc(g.title)}">${esc(g.title)}</div>
-    ${g.installed ? '<span class="tag ok">In library</span>' : `<button class="btn primary" data-act="install" data-id="${esc(g.id)}" data-title="${esc(g.title)}" aria-label="Install ${esc(g.title)}">Install</button>`}
-  </div>`).join('') || `<div class="empty"><p>${words ? 'No games match your search.' : 'This account has no Windows games. If you just bought one, refresh the list.'}</p></div>`;
+    group('Install and play right here', S.stores.filter(s => s.kind === 'direct')) +
+    group('Play through their own app', S.stores.filter(s => s.kind === 'client' && s.can_sign_in)) +
+    group('Only inside their own app', S.stores.filter(s => s.kind === 'client' && !s.can_sign_in));
 }
 
 function renderForms() {
   const stores = S.stores.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
   const protons = '<option value="">Newest GE-Proton (recommended)</option>' + S.protons.map(p => `<option value="${esc(p.path)}">${esc(p.name)}</option>`).join('');
-  for (const [id, html] of [['add-store', '<option value="custom">Somewhere else</option>' + stores], ['match-store', '<option value="none">Any store</option>' + stores], ['add-proton', protons], ['cfg-proton', protons]]) {
+  for (const [id, html] of [['add-store', '<option value="custom">Somewhere else</option>' + stores], ['match-store', '<option value="none">Any store</option>' + stores], ['add-proton', protons], ['cfg-proton', protons],
+    ['inst-store', S.stores.filter(s => s.kind === 'direct' && s.id !== 'humble').map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')]]) {
     const old = $(id).value;
     $(id).innerHTML = html;
     if (old) $(id).value = old;
   }
+  $('id-help').textContent = ID_HELP[$('inst-store').value] || '';
   $('cfg-proton').value = S.config.default_proton || '';
   $('cfg-steam').value = S.config.steam_path || S.doctor.steam_path || '';
   $('cfg-install').value = S.config.install_root || '';
@@ -385,12 +396,53 @@ function renderForms() {
   $('tools').innerHTML = Object.entries(S.doctor.binaries || {}).map(([name, path]) =>
     `<tr><td><b>${esc(name)}</b></td><td class="muted">${esc(TOOL_USE[name] || '')}</td><td>${path ? `<span class="tag ok" title="${esc(path)}">Found</span>` : '<span class="tag">Not found</span>'}</td></tr>`).join('');
   $('protons').innerHTML = S.protons.map(p => `<tr><td><b>${esc(p.name)}</b></td><td class="muted">${esc(p.path)}</td></tr>`).join('')
-    || '<tr><td class="muted">None yet. Install GE-Proton with ProtonUp-Qt, or Proton in Steam.</td></tr>';
+    || '<tr><td class="muted">None yet. One is downloaded automatically the first time you play a game.</td></tr>';
   $('db-status').textContent = S.doctor.umu_db_present ? 'Downloaded. Update it if a new game isn\'t matched.' : 'Not downloaded yet.';
 }
 
-async function loadGames() { S.games = (await api('/api/games')).games; renderGames(); }
-async function loadStores() { S.stores = (await api('/api/storefronts')).storefronts; renderStores(); renderTabs(); }
+async function loadGames() {
+  const r = await api('/api/games');
+  Object.assign(S, { games: r.games, owned: r.owned, updated: r.updated });
+  renderGames(); renderStores();
+}
+async function loadStores() { S.stores = (await api('/api/storefronts')).storefronts; renderStores(); renderGames(); }
+
+// Ask stores for the account's games. Problems are shown above the grid; the saved list stays.
+async function syncStores(ids) {
+  await Promise.all(ids.filter(id => !S.syncing.has(id)).map(async id => {
+    S.syncing.add(id); delete S.problems[id]; renderNotices(); renderGames();
+    try { await api('/api/games/refresh', { id }); } catch (e) { S.problems[id] = e.message; }
+    S.syncing.delete(id); renderNotices();
+    await loadGames();
+  }));
+}
+const signedIn = () => S.stores.filter(s => s.authenticated).map(s => s.id);
+
+let jobTimer = null, jobStates = {};
+async function pollJobs() {
+  clearTimeout(jobTimer);
+  if (S.stopped) return;
+  try {
+    const before = S.jobs.map(jobFor2).join();
+    S.jobs = (await api('/api/jobs')).jobs;
+    renderJobs();
+    let finished = false;
+    for (const j of S.jobs) {
+      if (jobStates[j.id] && jobStates[j.id] !== j.state && (j.state === 'done' || j.state === 'failed')) {
+        finished = true;
+        toast(j.state === 'done' ? `${j.title} is ready.` : `${j.title} wasn't installed. ${j.message}`, j.state === 'failed');
+      }
+      jobStates[j.id] = j.state;
+    }
+    if (finished) await Promise.all([loadGames(), loadStores()]);
+    else if (before !== S.jobs.map(jobFor2).join()) updateJobButtons();
+  } catch (e) { /* restarting or stopped */ }
+  if (S.jobs.some(j => j.state === 'waiting' || j.state === 'running')) jobTimer = setTimeout(pollJobs, 1000);
+}
+const jobFor2 = j => j.key + j.state + Math.floor(j.percent ?? -1);
+function updateJobButtons() {  // without redrawing the grid, which would close menus and lose focus
+  document.querySelectorAll('[data-act=install]').forEach(b => { const j = jobFor(b.dataset.key); b.disabled = !!j; b.textContent = j ? jobLabel(j) : 'Install'; });
+}
 async function loadSetup() {
   const [status, config] = await Promise.all([api('/api/status'), api('/api/config')]);
   Object.assign(S, { protons: status.protons, doctor: status.doctor, config });
@@ -428,7 +480,7 @@ async function getArt(key) {
   await loadGames();
   return { problem: r.problem, message: `Found ${Object.keys(r.art).length} of 5 images.${r.problem ? ' ' + r.problem : ''}` };
 }
-async function install(app_id, title) { toast((await api('/api/games/install', { store: S.tab, app_id, title })).message); }
+async function install(store, app_id, title) { await api('/api/games/install', { store, app_id, title }); await pollJobs(); updateJobButtons(); }
 
 const ACTIONS = {
   play: async d => toast((await api('/api/games/launch', { key: d.key })).message),
@@ -463,22 +515,43 @@ const ACTIONS = {
   },
   addAppToSteam: async () => toast((await api('/api/steam/add-app', {})).message),
   quit: async () => {
+    if (S.jobs.some(j => j.state === 'waiting' || j.state === 'running')) {
+      const box = $('quit-dialog');
+      box.returnValue = '';
+      box.showModal();
+      await new Promise(resolve => { box.onclose = resolve; });
+      if (box.returnValue !== 'yes') return;
+    }
     await api('/api/quit', {});
     S.stopped = true;
     document.body.innerHTML = '<main><p class="muted">DummyLauncher has stopped. Running games keep running.</p></main>';
   },
-  tab: d => { S.tab = d.id; $('owned-search').value = ''; renderTabs(); return loadOwned(); },
-  seeGames: d => { S.tab = d.id; $('owned-search').value = ''; renderTabs(); show('install'); },
-  refreshOwned: () => loadOwned(true),
-  install: d => install(d.id, d.title),
-  installById: () => {
+  filterStore: d => { S.store = d.id; renderGames(); $('store-chips').querySelector('[aria-pressed=true]')?.focus(); },
+  seeGames: d => { S.store = d.id; $('search').value = ''; $('show').value = 'all'; renderGames(); show('library'); },
+  refreshAll: () => syncStores(signedIn()),
+  refreshOne: d => syncStores([d.id]),
+  install: d => install(d.store, d.id, d.title),
+  installById: async () => {
     if (!$('inst-id').value.trim()) throw new Error('Enter the game\'s ID.');
-    return install($('inst-id').value.trim(), $('inst-title').value.trim());
+    await install($('inst-store').value, $('inst-id').value.trim(), $('inst-title').value.trim());
+    show('library');
   },
-  login: async d => toast((await api('/api/storefronts/login', { id: d.id })).message),
-  website: async d => toast((await api('/api/storefronts/open-url', { id: d.id, which: 'store' })).message),
-  download: async d => toast((await api('/api/storefronts/open-url', { id: d.id, which: 'download' })).message),
-  runClient: async d => toast((await api('/api/storefronts/launch-client', { id: d.id })).message),
+  cancelJob: async d => { await api('/api/jobs/cancel', { id: +d.id }); await pollJobs(); updateJobButtons(); },
+  clearJobs: async () => { await api('/api/jobs/clear', {}); await pollJobs(); },
+  login: async d => {
+    S.signing.add(d.id); renderStores();
+    try { toast((await api('/api/storefronts/login', { id: d.id })).message); } finally { S.signing.delete(d.id); await loadStores(); }
+    show('library');
+    await syncStores([d.id]);
+  },
+  logout: async d => { const r = await api('/api/storefronts/logout', { id: d.id }); delete S.problems[d.id]; renderNotices(); await loadStores(); await loadGames(); toast(r.message); },
+  setupClient: async d => { await api('/api/storefronts/setup-client', { id: d.id }); show('library'); await pollJobs(); },
+  website: d => api('/api/storefronts/open-url', { id: d.id, which: 'store' }),
+  download: d => api('/api/storefronts/open-url', { id: d.id, which: 'download' }),
+  runClient: async d => {
+    const r = await api('/api/storefronts/launch-client', { id: d.id, game_id: d.game || '' });
+    if (r.job) { show('library'); toast(`Setting up the ${store(d.id).short} app first. Open the game again when it's done.`); await pollJobs(); } else toast(r.message);
+  },
   chooseClient: async d => {
     const exe_path = await pickFile(`Choose the ${store(d.id).name} installer`, 'file', '~/Downloads');
     if (!exe_path) return;
@@ -544,7 +617,9 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') document.querySelectorAll('.menu[open]').forEach(m => { m.open = false; m.querySelector('summary').focus(); });
 });
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.replaceWith(e.target.dataset.alt || ''); }, true);
-$('owned-search').addEventListener('input', renderOwned);
+$('search').addEventListener('input', renderGames);
+$('show').addEventListener('change', renderGames);
+$('inst-store').addEventListener('change', () => { $('id-help').textContent = ID_HELP[$('inst-store').value] || ''; });
 $('match-title').addEventListener('keydown', e => { if (e.key === 'Enter') run(ACTIONS.match); });
 
 // Report games and clients that stop with an error after they were launched.
@@ -557,13 +632,17 @@ async function pollExits() {
     lastExit = r.last_id;
   } catch (e) { /* restarting or stopped */ }
 }
-// Pick up sign-ins and installs that finished in a terminal window.
+// Pick up changes made in other windows, such as an installer downloaded from a store's website.
 addEventListener('focus', async () => {
-  if (S.stopped) return;
-  try { await Promise.all([loadGames(), loadStores()]); if (S.view === 'install') await loadOwned(); } catch (e) { /* the next action will show it */ }
+  if (S.stopped || document.querySelector('.menu[open], dialog[open]')) return;
+  try { await loadStores(); } catch (e) { /* the next action will show it */ }
 });
 
-run(async () => { await loadStores(); await Promise.all([loadGames(), loadSetup()]); });
+run(async () => {
+  await loadStores(); await Promise.all([loadGames(), loadSetup()]); await pollJobs();
+  const old = Date.now() / 1000 - 12 * 3600;
+  await syncStores(signedIn().filter(id => (S.updated[id] || 0) < old));
+});
 pollExits();
 setInterval(pollExits, 4000);
 </script>

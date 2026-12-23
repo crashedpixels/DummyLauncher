@@ -4,22 +4,24 @@ A Linux launcher for Windows games from Epic, GOG, Amazon, itch.io and other sto
 
 ![Library](screenshots/1-library.png)
 
-![Install Games](screenshots/2-install.png)
+![Stores](screenshots/2-stores.png)
 
 The screenshots use sample games with placeholder art.
 
 ## Files
-- `dummylauncher_app.py` — the app: library, store logins and installs, Windows clients in their own prefixes, cover art, Heroic import.
+- `dummylauncher_app.py` — the app: library, store accounts, stores' Windows apps in their own prefixes, cover art, Heroic import.
 - `dummylauncher.py` — command-line tool using the same library.
 - `dummylauncher_core.py` — code shared by both. Keep all the `.py` files together.
 - `dummylauncher_steam.py` — adds shortcuts and art to Steam.
 - `dummylauncher_art.py` — finds and caches game art.
-- `dummylauncher_owned.py` — lists the games you own on Epic, GOG and Amazon.
+- `dummylauncher_accounts.py` — signs in to stores and lists your games.
+- `dummylauncher_downloads.py` — installs from stores that offer plain downloads, and sets up stores' own apps.
+- `dummylauncher_jobs.py` — the download queue.
 - `dummylauncher_ui.py` — the web page, in the colours of SteamOS's Vapor theme.
 - `build_appimage.sh` — builds `DummyLauncher-x86_64.AppImage`.
 - `tests/` — offline tests.
 
-- `dummylauncher_window.py` — the app's window (Qt).
+- `dummylauncher_window.py` — the app's window, and the stores' pages (Qt).
 - `bundle_qt.py` — trims Qt for the AppImage.
 
 The AppImage includes everything it needs. From source, the command line needs only Python 3.9+; the window also needs PySide6, and Python 3.10+.
@@ -42,8 +44,17 @@ python3 dummylauncher.py launch none:Portal -- -windowed     # game arguments go
 python3 dummylauncher.py override none MyGame umu-starcitizen
 ```
 
-## Installing games
-Sign in under **Stores**, then pick a game under **Install Games**. The list is saved; use **Refresh list** after buying something. itch.io games, and GOG with only `lgogdownloader`, need **Install by ID**.
+## Stores
+Sign in under **Stores**. The store's own page opens in a window, and DummyLauncher keeps only the code, token or session it gets back, never your password. Your games from every store then appear together in the **Library**.
+
+| Store | Shows your games | Installing and playing |
+|---|---|---|
+| Epic, GOG, Amazon | Yes | In DummyLauncher |
+| itch.io, ZOOM Platform, Humble (DRM-free) | Yes | In DummyLauncher. Some games open their own installer |
+| Ubisoft Connect, EA, Battle.net | Yes | In the store's own Windows app, which DummyLauncher sets up |
+| Rockstar, Riot, Paradox | No, they offer no way to list them | In the store's own Windows app |
+
+These stores have no official public API for this, so a change on their side can break signing in or listing games until DummyLauncher is updated. How each one works comes from legendary, gogdl, nile, [Heroic](https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher), [Lutris](https://github.com/lutris/lutris) and [Playnite](https://github.com/JosefNemec/PlayniteExtensions).
 
 ## Steam shortcuts
 Games installed through DummyLauncher are added to Steam automatically. **Add DummyLauncher to Steam** in the sidebar does the same for the app itself.
@@ -63,12 +74,12 @@ Art works without any account or key. For each image, DummyLauncher tries:
 
 Optional: if you prefer SteamGridDB's community art, add a free key under **Settings** (get one at steamgriddb.com, under Preferences > API) and it is tried first. The key is stored in `~/.config/dummylauncher/config.json`; don't share that file.
 
-## Optional tools
-- `umu-launcher` (`umu-run`) — recommended for running games with GE-Proton and protonfixes
-- `legendary` — Epic
-- `gogdl` — GOG. `lgogdownloader` also works, but only downloads the offline installer
-- `nile` — Amazon Games
-- `butler` — itch.io
+## What's included
+The AppImage needs no other software. It includes these open-source tools:
+- [legendary](https://github.com/derrod/legendary) (Epic), [gogdl](https://github.com/Heroic-Games-Launcher/heroic-gogdl) (GOG) and [nile](https://github.com/imLinguin/nile) (Amazon)
+- [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher), which runs games with their fixes. It downloads Proton the first time you play a game, unless you already have GE-Proton or Steam's Proton.
+
+From source, install those four yourself. To use a different copy, set its path under `binaries` in `config.json`.
 
 ## Where things are
 | What | Where |
@@ -76,7 +87,8 @@ Optional: if you prefer SteamGridDB's community art, add a free key under **Sett
 | Settings, library, overrides (each with a `.bak`) | `~/.config/dummylauncher/` |
 | Game prefixes | `~/.local/share/dummylauncher/prefixes/` |
 | Windows client prefixes | `~/.local/share/dummylauncher/launcher_prefixes/` |
-| Logs from the last run of each game | `~/.cache/dummylauncher/logs/` |
+| Logs from the last run and install of each game | `~/.cache/dummylauncher/logs/` |
+| Store sign-ins (don't share these) | `~/.config/dummylauncher/accounts/`, `~/.local/share/dummylauncher/sessions/`, `~/.config/legendary/`, `~/.config/nile/` |
 | Custom fix files | `~/.config/protonfixes/localfixes/umu-<id>.py` |
 
 `post_install_hook` in `config.json` runs a command of yours after each game is added. For safety it can't be set from the web page.

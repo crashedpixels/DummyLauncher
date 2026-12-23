@@ -27,7 +27,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import webbrowser
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple, Union
@@ -180,12 +179,39 @@ def tls_context() -> ssl.SSLContext:
     return context
 
 
-def http_get(url: str, headers: Optional[Dict[str, str]] = None, timeout: int = 12) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
+class _SafeRedirects(urllib.request.HTTPRedirectHandler):
+    """Don't pass a store's token on to another site, such as its download servers."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new and new.host != req.host:
+            new.remove_header("Authorization")
+        return new
+
+
+def http_open(url: str, headers: Optional[Dict[str, str]] = None, timeout: int = 12,
+              data: Optional[bytes] = None, method: Optional[str] = None):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})}, data=data, method=method)
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls_context()), _SafeRedirects())
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=tls_context()) as resp:
-            return resp.read()
+        return opener.open(req, timeout=timeout)
     except http.client.HTTPException as exc:  # not an OSError, unlike other network failures
+        raise OSError(f"bad reply or address: {exc!r}") from exc
+
+
+def http_send(url: str, headers: Dict[str, str], data: Optional[bytes] = None, method: Optional[str] = None) -> bytes:
+    try:
+        with http_open(url, headers, 60, data, method) as resp:
+            return resp.read()
+    except http.client.HTTPException as exc:
+        raise OSError(f"bad reply or address: {exc!r}") from exc
+
+
+def http_get(url: str, headers: Optional[Dict[str, str]] = None, timeout: int = 12) -> bytes:
+    try:
+        with http_open(url, headers, timeout) as resp:
+            return resp.read()
+    except http.client.HTTPException as exc:
         raise OSError(f"bad reply or address: {exc!r}") from exc
 
 
@@ -320,9 +346,7 @@ def default_config() -> Dict:
         "binaries": {
             "legendary": "legendary",
             "gogdl": "gogdl",
-            "lgogdownloader": "lgogdownloader",
             "nile": "nile",
-            "butler": "butler",
             "umu-run": "umu-run",
         },
     }
@@ -332,7 +356,7 @@ def load_config() -> Dict:
     cfg = default_config()
     with data_lock():
         user_cfg = load_user_json(CONFIG_PATH)
-    binaries = {**cfg["binaries"], **(user_cfg.get("binaries") or {})}
+    binaries = {**cfg["binaries"], **{k: v for k, v in (user_cfg.get("binaries") or {}).items() if k in cfg["binaries"]}}
     cfg.update(user_cfg)
     cfg["binaries"] = binaries
     return cfg
@@ -646,7 +670,7 @@ def auto_choose(candidates: List[MatchCandidate]) -> Optional[MatchCandidate]:
 # ---------------------------------------------------------------------------
 
 def umu_binary(cfg: Dict) -> Optional[str]:
-    return shutil.which(cfg["binaries"].get("umu-run") or "umu-run")
+    return find_tool(cfg, "umu-run")[1]
 
 
 def build_proton_env(
@@ -709,7 +733,7 @@ def build_proton_cmd(exe: str, cfg: Dict, proton_path: Optional[str], args: Opti
     if script and script.is_file():
         return [str(script), "waitforexitandrun", *cmd]
     raise RuntimeError(
-        "Neither 'umu-run' nor a usable Proton installation was found. Install umu-launcher or GE-Proton."
+        "Neither 'umu-run' nor a usable Proton installation was found. Use the AppImage, or install umu-launcher."
     )
 
 
@@ -862,83 +886,54 @@ def detect_main_executable(install_dir: Path, store_id: str = "") -> Optional[Pa
 
 
 # ---------------------------------------------------------------------------
-# Storefront logins
+# Store tools and sign-ins
 # ---------------------------------------------------------------------------
 
+TOOLS_DIR = Path(__file__).resolve().parent / "tools"  # the AppImage's own copies
+
+
 def find_tool(cfg: Dict, *names: str) -> Tuple[Optional[str], Optional[str]]:
-    """First installed tool from names, as (name, path)."""
+    """First usable tool from names, as (name, path): the user's choice, then ours, then the system's."""
     for name in names:
-        path = shutil.which(cfg["binaries"].get(name) or name)
+        chosen = cfg["binaries"].get(name) or name
+        if chosen == name and (TOOLS_DIR / name).is_file():
+            return name, str(TOOLS_DIR / name)
+        path = shutil.which(chosen)
         if path:
             return name, path
     return None, None
 
 
-STORE_TOOLS = {
-    "egs": ("legendary",),
-    "gog": ("gogdl", "lgogdownloader"),
-    "amazon": ("nile",),
-    "itchio": ("butler",),
-}
+STORE_TOOLS = {"egs": "legendary", "gog": "gogdl", "amazon": "nile"}
+DIRECT_STORES = ("itchio", "zoomplatform", "humble")  # we download these ourselves
+INSTALLABLE = (*STORE_TOOLS, *DIRECT_STORES)
 
 
 def is_signed_in(store: str, cfg: Dict) -> bool:
     if store == "egs":
         return (LEGENDARY_CONFIG_DIR / "user.json").is_file()
     if store == "gog":
-        if find_tool(cfg, "gogdl", "lgogdownloader")[0] == "lgogdownloader":
-            return (XDG_CONFIG_HOME / "lgogdownloader" / "galaxy_tokens.json").is_file()
         return bool(load_json(GOG_AUTH_PATH, {}))
-    if store == "amazon":
-        return (NILE_CONFIG_DIR / "user.json").is_file()
-    if store == "itchio":
-        return bool(os.environ.get("BUTLER_API_KEY")) or (XDG_CONFIG_HOME / "itch" / "butler_creds").is_file()
-    return False
+    if store == "amazon":  # the second name is from older versions of nile
+        return any((NILE_CONFIG_DIR / name).is_file() for name in ("current_user.json", "user.json"))
+    return (CONFIG_DIR / "accounts" / f"{store}.json").is_file()
 
 
-def extract_gog_code(text: str) -> str:
-    """Accept either the bare code or the whole URL GOG redirects to."""
-    text = text.strip()
-    if "code=" in text:
-        query = urllib.parse.urlparse(text).query or text
-        text = urllib.parse.parse_qs(query).get("code", [""])[0]
-    return text
-
-
-def store_login(store: str, cfg: Dict) -> None:
-    """Interactive sign-in; needs a terminal."""
-    names = STORE_TOOLS.get(store)
-    if not names:
-        raise RuntimeError(f"'{store}' has no command-line login. Sign in inside its Windows client instead.")
-    name, path = find_tool(cfg, *names)
-    if not path:
-        raise RuntimeError(f"Install {' or '.join(names)} first.")
-
-    if name == "gogdl":
-        print("Sign in to GOG in your browser. You'll land on a blank page; copy its full address.")
-        print(f"\n  {GOG_LOGIN_URL}\n")
-        webbrowser.open(GOG_LOGIN_URL)
-        code = extract_gog_code(input("Paste the address (or just the code): "))
-        if not code:
-            raise RuntimeError("No code given.")
-        ensure_dirs()
-        subprocess.run([path, "--auth-config-path", str(GOG_AUTH_PATH), "auth", "--code", code],
-                       stdout=subprocess.DEVNULL, check=False)
-        if GOG_AUTH_PATH.exists():
-            GOG_AUTH_PATH.chmod(0o600)
-        # gogdl exits 0 even when GOG rejects the code
-        if not is_signed_in("gog", cfg):
-            raise RuntimeError("GOG did not accept that code. Codes work once and expire quickly; try again.")
-    else:
-        args = {
-            "legendary": ["auth"],
-            "lgogdownloader": ["--login"],
-            "nile": ["auth", "--login"],
-            "butler": ["login"],
-        }[name]
-        if subprocess.run([path, *args], check=False).returncode != 0:
-            raise RuntimeError(f"{name} reported that the login failed.")
-    print("Signed in.")
+def epic_launch_args(app_name: str, cfg: Dict) -> List[str]:
+    """Arguments that sign an Epic game in, like Epic's launcher does. Many games won't start without them."""
+    tool = find_tool(cfg, "legendary")[1]
+    if not tool or not is_signed_in("egs", cfg):
+        return []
+    for extra in (["--skip-version-check"], ["--offline"]):
+        try:
+            proc = subprocess.run([tool, "launch", app_name, "--json", "--no-wine", *extra],
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
+            params = json.loads(proc.stdout)
+            return [str(a) for k in ("game_parameters", "user_parameters", "egl_parameters") for a in params.get(k) or []]
+        except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
+            continue
+    warn("Couldn't sign the game in to Epic, so it may refuse to start.")
+    return []
 
 
 # ---------------------------------------------------------------------------
@@ -951,31 +946,21 @@ class Installed(NamedTuple):
     title: Optional[str]
 
 
-def install_command(store: str, app_id: str, install_root: Path, cfg: Dict) -> Tuple[str, List[str], Path]:
-    """(tool name, command, folder it installs under). Works even if the tool is missing, for dry runs."""
+def install_command(store: str, app_id: str, install_root: Path, cfg: Dict) -> Tuple[List[str], Path]:
+    """(command, folder it installs under). Works even if the tool is missing, for dry runs."""
     if store not in STORE_TOOLS:
-        raise RuntimeError(f"Can't install from '{store}' automatically. Supported: {', '.join(STORE_TOOLS)}.")
-    names = STORE_TOOLS[store]
-    name, path = find_tool(cfg, *names)
-    name = name or names[0]
-    path = path or name
+        raise RuntimeError(f"Can't install from '{store}' automatically. Supported: {', '.join(INSTALLABLE)}.")
+    name = STORE_TOOLS[store]
+    path = find_tool(cfg, name)[1] or name
     if name == "legendary":
         target = install_root / "Epic"
-        return name, [path, "install", app_id, "--base-path", str(target), "-y"], target
+        return [path, "install", app_id, "--base-path", str(target), "-y"], target
     if name == "gogdl":
         target = install_root / "GOG" / safe_slug(app_id)
-        return name, [path, "--auth-config-path", str(GOG_AUTH_PATH), "download", app_id,
-                      "--path", str(target), "--platform", "windows"], target
-    if name == "lgogdownloader":
-        target = install_root / "GOG" / safe_slug(app_id)
-        # --game takes a regular expression matched against GOG's game names
-        return name, [path, "--download", "--game", f"^{re.escape(app_id)}$", "--platform", "windows",
-                      "--directory", str(target)], target
-    if name == "nile":
-        target = install_root / "Amazon"
-        return name, [path, "install", app_id, "--base-path", str(target)], target
-    target = install_root / "Itch" / safe_slug(app_id)
-    return name, [path, "fetch", app_id, str(target)], target
+        return [path, "--auth-config-path", str(GOG_AUTH_PATH), "download", app_id,
+                "--path", str(target), "--platform", "windows"], target
+    target = install_root / "Amazon"
+    return [path, "install", app_id, "--base-path", str(target)], target
 
 
 def _legendary_result(path: str, app_id: str) -> Installed:
@@ -1016,29 +1001,24 @@ def _nile_result(app_id: str) -> Installed:
 def install_game(store: str, app_id: str, install_root: Path, cfg: Dict) -> Installed:
     if app_id.startswith("-"):
         raise RuntimeError(f"'{app_id}' is not a valid game ID.")
-    name, cmd, target = install_command(store, app_id, install_root, cfg)
+    cmd, target = install_command(store, app_id, install_root, cfg)
     if not shutil.which(cmd[0]):
-        raise RuntimeError(f"Install {' or '.join(STORE_TOOLS[store])} first.")
+        raise RuntimeError(f"{STORE_TOOLS[store]} is missing. The AppImage includes it; from source, install it yourself.")
     if not is_signed_in(store, cfg):
         raise RuntimeError(f"Sign in first: dummylauncher.py login {store}")
     target.mkdir(parents=True, exist_ok=True)
-    if name == "nile" and app_id not in nile_titles(NILE_CONFIG_DIR):
+    if store == "amazon" and app_id not in nile_titles(NILE_CONFIG_DIR):
         subprocess.run([cmd[0], "library", "sync"], check=True)
     subprocess.run(cmd, check=True)
 
-    if name == "legendary":
+    if store == "egs":
         return _legendary_result(cmd[0], app_id)
-    if name == "nile":
+    if store == "amazon":
         return _nile_result(app_id)
-    if name == "lgogdownloader":
-        raise RuntimeError(
-            f"lgogdownloader saved GOG's offline installer in {target}. Run it, then add the installed "
-            "game with 'hook'. (With gogdl installed, DummyLauncher can do the whole install.)"
-        )
     info = read_store_manifest(target, app_id)
     exe = detect_main_executable(target, app_id)
     if not exe and not any(target.iterdir()):
-        raise RuntimeError(f"{name} finished without downloading anything. Check the game ID and your login.")
+        raise RuntimeError("gogdl finished without downloading anything. Check the game ID and your sign-in.")
     return Installed(target, exe, info.title)
 
 
@@ -1184,6 +1164,12 @@ def write_localfix_stub(entry: GameEntry) -> Path:
     return path
 
 
+def own_cli() -> List[str]:
+    """How to run the CLI as part of this process, for work that stops when the app does."""
+    flags = ["-BEs"] if sys.flags.ignore_environment else []  # as in the AppImage's AppRun
+    return [sys.executable, *flags, "-u", str(Path(__file__).resolve().with_name("dummylauncher.py"))]
+
+
 def cli_command(persistent: bool = False) -> List[str]:
     """
     How to run the CLI. An AppImage is mounted at a temporary path, so anything
@@ -1191,10 +1177,10 @@ def cli_command(persistent: bool = False) -> List[str]:
     """
     script = Path(__file__).resolve().with_name("dummylauncher.py")
     appimage, appdir = os.environ.get("APPIMAGE"), os.environ.get("APPDIR")
-    # The terminal windows we open may also outlive us, so prefer it whenever we're mounted.
+    # Games we start may also outlive us, so prefer it whenever we're mounted.
     if appimage and appdir and Path(appdir).resolve() in script.parents and (persistent or os.path.ismount(appdir)):
         return [appimage, "--cli"]
-    return [sys.executable, str(script)]
+    return own_cli()
 
 
 def desktop_quote(arg: str) -> str:

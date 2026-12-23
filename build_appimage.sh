@@ -22,12 +22,17 @@ ARCH="$(uname -m)"
 BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build_appimage}"
 APPDIR="${BUILD_DIR}/${APP_NAME}.AppDir"
 OUT_APPIMAGE="${SCRIPT_DIR}/${APP_NAME}-${ARCH}.AppImage"
-SOURCES=(dummylauncher_app.py dummylauncher.py dummylauncher_core.py dummylauncher_steam.py dummylauncher_art.py dummylauncher_owned.py dummylauncher_ui.py dummylauncher_window.py)
+SOURCES=(dummylauncher_app.py dummylauncher.py dummylauncher_core.py dummylauncher_steam.py dummylauncher_art.py dummylauncher_accounts.py dummylauncher_downloads.py dummylauncher_jobs.py dummylauncher_ui.py dummylauncher_window.py)
+GOGDL_VERSION=1.4.1
+GOGDL_SHA256=685d550ee0ccc509e368da375822a44226206ffe39c5ed1bb8967014aab3dd2c
+NILE_VERSION=1.2.0
+NILE_SHA256=a06dd595248f0b4bf8fccf2b14a534391c94b810f725b6bbeaca92bc3ac2673d
+UMU_VERSION=1.4.4
+UMU_SHA256=eb590691841f7fad3fc3ad8fd5db4ccb87849fe7948e62b28ece7a4ee48cc851
 PYTHON_RELEASE=20260718
 PYTHON_VERSION=3.13.14
 case "${ARCH}" in
   x86_64) PYTHON_SHA256=571a710c62520b26dbadbd16e8850e24565c01dea94440223bc16caa21614021 ;;
-  aarch64) PYTHON_SHA256=8d5ac68458a4df9bc3c349d607da2674d8390ad26162482b17215563e45aca83 ;;
   *) echo "Error: can't build on ${ARCH}" >&2; exit 1 ;;
 esac
 
@@ -37,6 +42,15 @@ for src in "${SOURCES[@]}"; do
     exit 1
   fi
 done
+
+# get <file name> <sha256> <address>: download once, and check it
+get() {
+  if [[ ! -f "${BUILD_DIR}/$1" ]]; then
+    curl -fL --retry 3 -o "${BUILD_DIR}/$1.part" "$3"
+    echo "$2  ${BUILD_DIR}/$1.part" | sha256sum -c - >/dev/null
+    mv "${BUILD_DIR}/$1.part" "${BUILD_DIR}/$1"
+  fi
+}
 
 echo "==> Staging ${APPDIR} ..."
 rm -rf "${APPDIR}"
@@ -49,21 +63,45 @@ chmod 755 "${APPDIR}/usr/bin/dummylauncher_app.py" "${APPDIR}/usr/bin/dummylaunc
 
 echo "==> Adding Python and Qt ..."
 PYTHON_TAR="${BUILD_DIR}/python-${PYTHON_VERSION}-${PYTHON_RELEASE}-${ARCH}.tar.gz"
-if [[ ! -f "${PYTHON_TAR}" ]]; then
-  curl -fL --retry 3 -o "${PYTHON_TAR}.part" "https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_RELEASE}/cpython-${PYTHON_VERSION}%2B${PYTHON_RELEASE}-${ARCH}-unknown-linux-gnu-install_only_stripped.tar.gz"
-  echo "${PYTHON_SHA256}  ${PYTHON_TAR}.part" | sha256sum -c - >/dev/null
-  mv "${PYTHON_TAR}.part" "${PYTHON_TAR}"
-fi
+get "$(basename "${PYTHON_TAR}")" "${PYTHON_SHA256}" "https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_RELEASE}/cpython-${PYTHON_VERSION}%2B${PYTHON_RELEASE}-${ARCH}-unknown-linux-gnu-install_only_stripped.tar.gz"
 tar -xzf "${PYTHON_TAR}" -C "${APPDIR}/usr"
 PYTHON="${APPDIR}/usr/python/bin/python3"
 "${PYTHON}" -m pip install -q --no-compile --disable-pip-version-check --root-user-action=ignore \
   --only-binary=:all: --require-hashes -r "${SCRIPT_DIR}/requirements.txt"
 PYTHON_LIB="$(echo "${APPDIR}"/usr/python/lib/python3.*)"
+
+echo "==> Adding the store tools and umu-run ..."
+# Each has its own folder, as they need different versions of the same packages.
+TOOLS="${APPDIR}/usr/bin/tools"
+mkdir -p "${TOOLS}/lib/gogdl"
+"${PYTHON}" -m pip install -q --no-compile --disable-pip-version-check --root-user-action=ignore \
+  --only-binary=:all: --require-hashes --target "${TOOLS}/lib/python" -r "${SCRIPT_DIR}/tools-requirements.txt"
+get "nile-${NILE_VERSION}.tar.gz" "${NILE_SHA256}" "https://github.com/imLinguin/nile/archive/refs/tags/v${NILE_VERSION}.tar.gz"
+tar -xzf "${BUILD_DIR}/nile-${NILE_VERSION}.tar.gz" -C "${TOOLS}/lib/python" --strip-components=1 "nile-${NILE_VERSION}/nile"
+get "gogdl-${GOGDL_VERSION}" "${GOGDL_SHA256}" "https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v${GOGDL_VERSION}/gogdl_linux_x86_64"
+"${PYTHON}" -m zipfile -e "${BUILD_DIR}/gogdl-${GOGDL_VERSION}" "${TOOLS}/lib/gogdl"
+rm -rf "${TOOLS}/lib/gogdl/"{lib.*,temp.*,bdist.*} "${TOOLS}/lib/python/bin"
+get "umu-${UMU_VERSION}.tar" "${UMU_SHA256}" "https://github.com/Open-Wine-Components/umu-launcher/releases/download/${UMU_VERSION}/umu-launcher-${UMU_VERSION}-zipapp.tar"
+tar -xf "${BUILD_DIR}/umu-${UMU_VERSION}.tar" -C "${TOOLS}/lib" --strip-components=1 umu/umu-run
+for tool in legendary:python:legendary.cli gogdl:gogdl:gogdl.cli nile:python:nile.cli; do
+  IFS=: read -r name folder module <<< "${tool}"
+  cat > "${TOOLS}/${name}" <<EOF
+#!/bin/sh
+here="\$(dirname "\$(readlink -f "\$0")")"
+exec "\${here}/../../python/bin/python3" -BEsc 'import sys; sys.path.insert(0, sys.argv.pop(1)); sys.argv[0] = "${name}"; from ${module} import main; sys.exit(main())' "\${here}/lib/${folder}" "\$@"
+EOF
+done
+cat > "${TOOLS}/umu-run" <<'EOF'
+#!/bin/sh
+here="$(dirname "$(readlink -f "$0")")"
+exec "${here}/../../python/bin/python3" -BEs "${here}/lib/umu-run" "$@"
+EOF
+chmod 755 "${TOOLS}"/{legendary,gogdl,nile,umu-run}
 "${PYTHON}" -B "${SCRIPT_DIR}/bundle_qt.py" "${PYTHON_LIB}/site-packages"
 # Parts of Python the app doesn't use
 rm -rf "${PYTHON_LIB}"/{ensurepip,idlelib,tkinter,turtledemo,test,pydoc_data,lib2to3} "${PYTHON_LIB}"/site-packages/pip* \
   "${PYTHON_LIB}"/config-* "${APPDIR}"/usr/python/{include,share} "${APPDIR}"/usr/python/lib/{tcl*,tk*,libtcl*,libtk*,itcl*,thread*,pkgconfig}
-"${PYTHON}" -m compileall -q --invalidation-mode unchecked-hash "${PYTHON_LIB}" "${APPDIR}/usr/bin" >/dev/null || true
+"${PYTHON}" -m compileall -q --invalidation-mode unchecked-hash "${PYTHON_LIB}" "${APPDIR}/usr/bin" >/dev/null 2>&1 || true
 
 # Desktop entry (required at both root of AppDir and usr/share/applications)
 cat > "${APPDIR}/${APP_ID}.desktop" <<'EOF'

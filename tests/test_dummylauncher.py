@@ -1,10 +1,11 @@
 """Offline tests. Store tools are small fakes that copy the real tools' behaviour."""
 
 import http.client
+import http.server
+import io
 import json
 import os
 import re
-import shlex
 import stat
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -32,7 +34,9 @@ import dummylauncher as cli  # noqa: E402
 import dummylauncher_app as app  # noqa: E402
 import dummylauncher_art as art  # noqa: E402
 import dummylauncher_core as core  # noqa: E402
-import dummylauncher_owned as owned  # noqa: E402
+import dummylauncher_accounts as accounts  # noqa: E402
+import dummylauncher_downloads as downloads  # noqa: E402
+import dummylauncher_jobs as jobs  # noqa: E402
 import dummylauncher_steam as steam  # noqa: E402
 
 if HOME not in core.CONFIG_DIR.parents:
@@ -69,6 +73,10 @@ class Base(unittest.TestCase):
         no_net = mock.patch.object(core, "http_get", side_effect=OSError("offline"))
         no_net.start()
         self.addCleanup(no_net.stop)
+        no_send = mock.patch.object(core, "http_send", side_effect=OSError("offline"))
+        no_send.start()
+        self.addCleanup(no_send.stop)
+        accounts.browser = None
         quiet = mock.patch.object(core, "warn")
         self.warn = quiet.start()
         self.addCleanup(quiet.stop)
@@ -246,21 +254,18 @@ else:
     (game / "goggame-123.info").write_text(json.dumps(
         {"name": "My Game", "playTasks": [{"isPrimary": True, "path": "BIN\\\\real.exe"}]}))
 """)
-        with mock.patch("webbrowser.open"), mock.patch("builtins.input", return_value="BAD"):
-            self.assertEqual(self.cli("login", "gog"), 1)
+        url = "https://embed.gog.com/on_login_success?origin=client&code="
+        accounts.browser = FakeBrowser(url + "BAD")
+        with self.assertRaises(RuntimeError):
+            accounts.sign_in("gog", "GOG", core.load_config())
         self.assertEqual(self.cli("install", "gog", "123"), 1)  # not signed in
-        url = "https://embed.gog.com/on_login_success?origin=client&code=GOOD"
-        with mock.patch("webbrowser.open"), mock.patch("builtins.input", return_value=url):
-            self.assertEqual(self.cli("login", "gog"), 0)
+        accounts.browser = FakeBrowser(url + "GOOD")
+        accounts.sign_in("gog", "GOG", core.load_config())
+        self.assertEqual(stat.S_IMODE(core.GOG_AUTH_PATH.stat().st_mode), 0o600)
         self.assertEqual(self.cli("install", "gog", "123"), 0)
         entry = core.load_library()["gog:123"]
         self.assertEqual(entry.title, "My Game")
         self.assertTrue(entry.executable.endswith("My Game/bin/Real.EXE"))
-
-    def test_lgogdownloader_login(self):
-        fake_tool("lgogdownloader", "(HOME / 'args').write_text(' '.join(args))")
-        self.assertEqual(self.cli("login", "gog"), 0)
-        self.assertEqual((HOME / "args").read_text(), "--login")
 
     def test_amazon_login_and_install(self):
         # Like nile: "auth" alone does nothing, installing needs a synced library,
@@ -268,8 +273,11 @@ else:
         fake_tool("nile", """
 conf = HOME / ".config/nile"
 conf.mkdir(parents=True, exist_ok=True)
-if args == ["auth", "--login"]:
-    (conf / "user.json").write_text("{}")
+if args == ["auth", "--login", "--non-interactive"]:
+    print(json.dumps({"client_id": "c", "code_verifier": "v", "serial": "s", "url": "https://amazon/x"}))
+elif args[0] == "register":
+    assert args[1:] == ["--code", "CODE", "--client-id", "c", "--code-verifier", "v", "--serial", "s"], args
+    (conf / "current_user.json").write_text("{}")
 elif args == ["library", "sync"]:
     (conf / "library.json").write_text('[{"product": {"id": "amzn1.x", "title": "Some Game"}}]')
 elif args[0] == "install" and args[1] == "amzn1.x":
@@ -279,7 +287,8 @@ elif args[0] == "install" and args[1] == "amzn1.x":
     (game / "Game.exe").write_text("")
     (conf / "installed.json").write_text(json.dumps([{"id": "amzn1.x", "path": str(game)}]))
 """)
-        self.assertEqual(self.cli("login", "amazon"), 0)
+        accounts.browser = FakeBrowser("https://www.amazon.com/?openid.oa2.authorization_code=CODE&x=1")
+        accounts.sign_in("amazon", "Amazon", core.load_config())
         self.assertEqual(self.cli("install", "amazon", "amzn1.x"), 0)
         entry = core.load_library()["amazon:amzn1.x"]
         self.assertEqual(entry.title, "Some Game")
@@ -666,13 +675,75 @@ class ServerTests(Base):
                 self.assertEqual((after["client_ready"], after["client_exe"]), (True, str(client)))
                 client.unlink()
 
-    def test_install_opens_terminal(self):
-        fake_tool("legendary", "")
+    def wait_for_jobs(self):
+        deadline = time.time() + 20
+        while time.time() < deadline and jobs.queue.active():
+            time.sleep(0.05)
+        return self.request("/api/jobs")[1]["jobs"]
+
+    def test_install_in_the_background(self):
+        fake_tool("legendary", """
+import time
+game = HOME / "Games/Epic/G"
+if args[0] == "install":
+    print("[DLManager] INFO: = Progress: 12.50% (1/8), Running for 00:00:01, ETA: 00:00:07", file=sys.stderr)
+    if args[1] == "slow":
+        time.sleep(30)
+    if args[1] == "bad":
+        print("[cli] ERROR: Not enough disk space", file=sys.stderr); sys.exit(1)
+    game.mkdir(parents=True); (game / "G.exe").write_text("")
+else:
+    print(json.dumps({"game": {"title": "My Game"}, "install": {"install_path": str(game)}}))
+""")
+        body = {"store": "egs", "app_id": "app", "title": "My Game"}
+        self.assertEqual(self.request("/api/games/install", body)[0], 400)  # not signed in
         write(HOME / ".config/legendary/user.json", "{}")
-        with mock.patch.object(app, "open_in_terminal") as term:
-            status, _ = self.request("/api/games/install", {"store": "egs", "app_id": "a;b", "title": "T"})
-        self.assertEqual(status, 200)
-        self.assertEqual(shlex.join(term.call_args[0][0][-4:]), "install egs 'a;b' --title=T")
+        jobs.queue.clear()
+        self.assertEqual(self.request("/api/games/install", body)[0], 200)
+        [job] = self.wait_for_jobs()
+        self.assertEqual((job["state"], job["key"], job["title"]), ("done", "egs:app", "My Game"), job)
+        self.assertIn("egs:app", core.load_library())
+        self.request("/api/games/install", {"store": "egs", "app_id": "bad"})
+        self.assertEqual(self.wait_for_jobs()[-1]["state"], "failed")
+
+        self.request("/api/games/install", {"store": "egs", "app_id": "slow"})
+        self.request("/api/games/install", {"store": "egs", "app_id": "next"})
+        self.request("/api/games/install", {"store": "egs", "app_id": "next"})  # a double click
+        deadline = time.time() + 10
+        while time.time() < deadline and jobs.queue.list()[-2]["percent"] is None:
+            time.sleep(0.05)
+        slow, following = self.request("/api/jobs")[1]["jobs"][-2:]
+        self.assertEqual((slow["state"], slow["percent"], slow["eta"], following["state"], following["title"]), ("running", 12.5, "00:00:07", "waiting", "next"))
+        for job in (following, slow):
+            self.request("/api/jobs/cancel", {"id": job["id"]})
+        started = time.time()
+        self.assertEqual([j["state"] for j in self.wait_for_jobs()[-2:]], ["cancelled", "cancelled"])
+        self.assertLess(time.time() - started, 5)
+
+    def test_grid_joins_installed_and_owned_games(self):
+        self.add_portal()
+        write(HOME / ".config/legendary/user.json", "{}")
+        core.save_json(accounts.OWNED_DIR / "egs.json", {"games": [accounts._game("a", "Alan Wake"), accounts._game("b", "Bastion")], "updated": 5})
+        core.save_json(accounts.OWNED_DIR / "gog.json", {"games": [accounts._game("1", "Signed out")], "updated": 5})
+        with core.edit_library() as library:
+            library["egs:b"] = core.GameEntry("egs:b", "egs", "b", "Bastion", "/", "/b.exe", "/p")
+        reply = self.request("/api/games")[1]
+        self.assertEqual({g["key"] for g in reply["games"]}, {"none:Portal", "egs:b"})
+        self.assertEqual([g["key"] for g in reply["owned"]], ["egs:a"])
+        self.assertEqual(reply["updated"], {"egs": 5})
+
+    def test_client_is_set_up_first(self):
+        real = write(core.LAUNCHER_PREFIX_ROOT / "ea" / "x").parent / app.STOREFRONT_MAP["ea"]["client_rel_exe"]
+        write(HOME / "bin/umu-run", f"""#!/bin/sh
+echo "$WINEPREFIX $@" >> "$HOME/runs"
+mkdir -p '{real.parent}'; touch '{real}'
+""", True)
+        setup = write(HOME / "Downloads/EA.exe", "MZ")
+        self.request("/api/storefronts/set-client", {"id": "ea", "exe_path": str(setup)})
+        self.assertIn("job", self.request("/api/storefronts/launch-client", {"id": "ea", "game_id": "5"})[1])
+        self.assertEqual(self.wait_for_jobs()[-1]["state"], "done")
+        self.assertEqual(self.request("/api/storefronts/launch-client", {"id": "ea", "game_id": "5"})[0], 200)
+        self.assertTrue(self.runs()[-1].endswith("EADesktop.exe origin2://game/launch?offerIds=5&autoDownload=1"), self.runs())
 
 
 class AppImageTest(Base):
@@ -681,56 +752,271 @@ class AppImageTest(Base):
         with mock.patch.dict(os.environ, env):
             self.assertEqual(core.cli_command(persistent=True), ["/x/D.AppImage", "--cli"])
             self.assertEqual(core.cli_command()[0], sys.executable)  # extracted, not mounted
+            self.assertEqual(core.own_cli()[0], sys.executable)
             with mock.patch("os.path.ismount", return_value=True):
                 self.assertEqual(core.cli_command(), ["/x/D.AppImage", "--cli"])
 
 
-class OwnedGamesTest(Base):
+class FakeBrowser(accounts.Browser):
+    def __init__(self, signed_in="", answer=None):
+        self.signed_in, self.answer, self.forgotten = signed_in, answer, []
+
+    def sign_in(self, store, name, page):
+        re.compile(page.done)
+        assert page.url.startswith("https://"), page.url
+        self.page = page
+        return self.signed_in
+
+    def read(self, store, url, script):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    def forget(self, store):
+        self.forgotten.append(store)
+
+
+class AccountTests(Base):
     def setUp(self):
         super().setUp()
         self.cfg = core.load_config()
 
+    def replies(self, answers):
+        """answers: {part of an address: reply, or a list of replies for repeated requests}"""
+        self.sent = []
+
+        def send(url, headers, data=None, method=None):
+            self.sent.append((url, headers, json.loads(data) if data else None))
+            for part, reply in answers.items():
+                if part in url:
+                    reply = reply.pop(0) if isinstance(reply, list) else reply
+                    if isinstance(reply, int):
+                        raise urllib.error.HTTPError(url, reply, "no", {}, io.BytesIO(b'{"error": "no"}'))
+                    return json.dumps(reply).encode()
+            raise AssertionError(url)
+
+        mock.patch.object(core, "http_send", send).start()
+
+    def titles(self, store):
+        return [(g["id"], g["title"]) for g in accounts.refresh_games(store, self.cfg)["games"]]
+
+    def sign_in(self, store, value="", answer=None):
+        accounts.browser = FakeBrowser(value, answer)
+        accounts.sign_in(store, store, self.cfg)
+
     def test_epic(self):
-        write(core.LEGENDARY_CONFIG_DIR / "user.json", "{}")
         fake_tool("legendary", """
+if args[:2] == ["auth", "--code"]:
+    if args[2] == "GOOD": (HOME / ".config/legendary").mkdir(parents=True, exist_ok=True); (HOME / ".config/legendary/user.json").write_text("{}")
+    sys.exit()
 assert args == ["list", "--json", "--platform", "Windows"], args
 print(json.dumps([{"app_name": "b", "app_title": "Zed", "metadata": {}},
-    {"app_name": "a", "app_title": "Alpha", "metadata": {"keyImages": [{"type": "DieselGameBoxTall", "url": "https://x/a.jpg"}]}}]))
+    {"app_name": "a", "app_title": "Alpha\u2122", "metadata": {"keyImages": [{"type": "DieselGameBoxTall", "url": "https://x/a.jpg"}]}}]))
 """)
-        games = owned.owned_games("egs", self.cfg, refresh=True)["games"]
+        for wrong in ('{"authorizationCode": "BAD"}', '{"authorizationCode": null}', "<html>"):
+            with self.assertRaises(RuntimeError):
+                self.sign_in("egs", wrong)
+        self.sign_in("egs", '{"authorizationCode": "GOOD"}')
+        games = accounts.refresh_games("egs", self.cfg)["games"]
         self.assertEqual(games, [{"id": "a", "title": "Alpha", "image": "https://x/a.jpg"}, {"id": "b", "title": "Zed", "image": ""}])
         fake_tool("legendary", "print('Login failed', file=sys.stderr); sys.exit(1)")
-        self.assertEqual(owned.owned_games("egs", self.cfg)["games"], games)  # saved list
         with self.assertRaisesRegex(RuntimeError, "Login failed"):
-            owned.owned_games("egs", self.cfg, refresh=True)
-        self.assertEqual(owned.owned_games("egs", self.cfg)["games"], games)  # a failure doesn't lose it
+            accounts.refresh_games("egs", self.cfg)
+        self.assertEqual(accounts.saved_games("egs")["games"], games)  # a failure doesn't lose the list
+        accounts.sign_out("egs", self.cfg)
+        self.assertEqual(accounts.saved_games("egs")["games"], [])
+        self.assertFalse(core.is_signed_in("egs", self.cfg))
+
+    def test_epic_games_are_signed_in_when_launched(self):
+        fake_proton("GE-Proton10-1")
+        write(BIN / "umu-run", '#!/bin/sh\necho "$@" >> "$HOME/runs"\n', True)
+        fake_tool("legendary", 'print(json.dumps({"game_parameters": ["-game"], "user_parameters": [], "egl_parameters": ["-AUTH_PASSWORD=tok"]}))')
+        write(HOME / ".config/legendary/user.json", "{}")
+        exe = write(HOME / "g/G.exe")
+        self.cli("hook", "epic", str(exe), "--title", "G", "--appid", "1")
+        self.assertEqual(self.cli("launch", "egs:G", "--", "-mine"), 0)
+        self.assertEqual(self.runs(), [f"{exe} -mine -game -AUTH_PASSWORD=tok"])
 
     def test_gog_reads_every_page(self):
         core.save_json(core.GOG_AUTH_PATH, {"x": 1})
         fake_tool("gogdl", 'print(json.dumps({"access_token": "tok"}))')
-        pages = {"1": {"totalPages": 2, "products": [{"id": 1, "title": "B", "image": "//img/b", "worksOn": {"Windows": True}},
-                                                     {"id": 3, "title": "Mac only", "worksOn": {"Windows": False}}]},
-                 "2": {"totalPages": 2, "products": [{"id": 2, "title": "A"}]}}
-
-        def get(url, headers=None, timeout=0):
-            self.assertEqual(headers["Authorization"], "Bearer tok")
-            return json.dumps(pages[url.rsplit("page=")[-1]]).encode()
-
-        with mock.patch.object(core, "http_get", get):
-            games = owned.owned_games("gog", self.cfg, refresh=True)["games"]
-        self.assertEqual([(g["id"], g["title"], g["image"]) for g in games], [("2", "A", ""), ("1", "B", "https://img/b_392.jpg")])
+        self.replies({"page=1": {"totalPages": 2, "products": [{"id": 1, "title": "B", "image": "//img/b", "worksOn": {"Windows": True}},
+                                                               {"id": 3, "title": "Mac only", "worksOn": {"Windows": False}}]},
+                      "page=2": {"totalPages": 2, "products": [{"id": 2, "title": "A"}]}})
+        self.assertEqual(self.titles("gog"), [("2", "A"), ("1", "B")])
+        self.assertEqual(self.sent[0][1]["Authorization"], "Bearer tok")
 
     def test_amazon(self):
-        write(core.NILE_CONFIG_DIR / "user.json", "{}")
+        write(core.NILE_CONFIG_DIR / "current_user.json", "{}")
         fake_tool("nile", f"""
 assert args == ["library", "sync"], args
 Path({str(core.NILE_CONFIG_DIR / "library.json")!r}).write_text(json.dumps([{{"product": {{"id": "p1", "title": "Game"}}}}]))
 """)
-        self.assertEqual(owned.owned_games("amazon", self.cfg, refresh=True)["games"], [{"id": "p1", "title": "Game", "image": ""}])
+        self.assertEqual(self.titles("amazon"), [("p1", "Game")])
 
-    def test_unsupported_store(self):
-        with self.assertRaises(RuntimeError):
-            owned.owned_games("itchio", self.cfg)
+    def test_itch(self):
+        self.replies({"/profile/owned-keys": [
+            {"owned_keys": [{"id": 9, "game": {"id": 1, "title": "Win", "traits": ["p_windows"], "classification": "game"}},
+                            {"id": 8, "game": {"id": 2, "title": "Linux", "traits": ["p_linux"]}},
+                            {"id": 7, "game": {"id": 3, "title": "Book", "classification": "book"}}]},
+            {"owned_keys": {}}, 401], "/profile": [401, {"user": {"id": 1}}]})
+        with self.assertRaisesRegex(RuntimeError, "API key"):
+            self.sign_in("itchio", "WRONG")
+        self.sign_in("itchio", " KEY\n")
+        self.assertEqual(stat.S_IMODE(accounts.account_path("itchio").stat().st_mode), 0o600)
+        self.assertEqual(self.titles("itchio"), [("1", "Win")])
+        self.assertEqual(self.sent[-1][1]["Authorization"], "Bearer KEY")
+        with self.assertRaisesRegex(RuntimeError, "Sign in again"):
+            accounts.refresh_games("itchio", self.cfg)
+
+    def test_zoom(self):
+        self.sign_in("zoomplatform", "https://www.zoom-platform.com/account?li_token=T%2B1")
+        page = lambda n, *ids: {"current_page": n, "total_pages": 2, "games": [{"id": i, "name": f"G{i}", "operating_systems": ["windows"]} for i in ids]}
+        self.replies({"page=1": page(1, 2), "page=2": page(2, 2), "/li/games": page(0, 1)})
+        with mock.patch("time.sleep"):
+            self.assertEqual(self.titles("zoomplatform"), [("1", "G1"), ("2", "G2")])
+        self.assertEqual(self.sent[0][1]["Authorization"], "Bearer T+1")
+
+    def test_ubisoft_renews_its_ticket(self):
+        self.sign_in("ubisoft", json.dumps({"ticket": "old", "sessionId": "s", "rememberMeTicket": "rm", "userId": "u"}))
+        node = lambda name, kind: {"spaceId": name, "name": name, "viewer": {"meta": {"ownedPlatformGroups": [[{"type": kind}]]}}}
+        self.replies({"graphql": [401, {"data": {"viewer": {"ownedGames": {"nodes": [node("Rayman", "PC"), node("Console", "PS4")]}}}}],
+                      "/v3/profiles/sessions": {"ticket": "new", "sessionId": "s2"}})
+        self.assertEqual(self.titles("ubisoft"), [("Rayman", "Rayman")])
+        self.assertEqual(self.sent[1][1]["Authorization"], "rm_v1 t=rm")
+        self.assertEqual(self.sent[2][1]["Authorization"], "Ubi_v1 t=new")
+        self.assertEqual(accounts.load_account("ubisoft")["rememberMeTicket"], "rm")
+        self.replies({"": 401})
+        with self.assertRaises(accounts.Expired):
+            accounts.refresh_games("ubisoft", self.cfg)
+
+    def test_ea(self):
+        self.sign_in("ea", "https://www.ea.com/static-pages/auth.html", '{"access_token": "tok"}')
+        item = lambda i, kind: {"originOfferId": i, "product": {"baseItem": {"gameType": kind}}}
+        self.replies({"graphql": [
+            {"data": {"me": {"ownedGameProducts": {"next": "2", "items": [item("o1", "BASE_GAME"), item("o2", "DLC")]}}}},
+            {"data": {"me": {"ownedGameProducts": {"next": None, "items": [item("o3", "BASE_GAME"), {"originOfferId": "x", "product": None}]}}}},
+            {"data": {"legacyOffers": [{"offerId": "o1", "contentId": "c1"}], "gameProducts": {"items": [
+                {"originOfferId": "o1", "baseItem": {"title": "Mass Effect\u2122"}}, {"originOfferId": "o3", "baseItem": {"title": "Spore"}}]}}}]})
+        self.assertEqual(self.titles("ea"), [("c1", "Mass Effect"), ("o3", "Spore")])
+        self.assertEqual(self.sent[2][2]["variables"], {"offerIds": ["o1", "o3"]})
+        accounts.browser.answer = '{"error": "login_required"}'
+        with self.assertRaises(accounts.Expired):
+            accounts.refresh_games("ea", self.cfg)
+
+    def test_battlenet(self):
+        self.sign_in("battlenet", "x", {"games": {"gameAccounts": [{"localizedGameName": "Diablo\u00ae\u00a0IV"}, {"localizedGameName": "Diablo\u00ae\u00a0IV"}]},
+                                        "classic": {"classicGames": [{"localizedGameName": "StarCraft"}]}})
+        self.assertEqual([t for _i, t in self.titles("battlenet")], ["Diablo IV", "StarCraft"])
+        accounts.browser.answer = RuntimeError("The store's page didn't answer: signed out")
+        with self.assertRaises(accounts.Expired):
+            accounts.refresh_games("battlenet", self.cfg)
+        accounts.sign_out("battlenet", self.cfg)
+        self.assertEqual(accounts.browser.forgotten, ["battlenet"])
+
+    def test_humble(self):
+        self.sign_in("humble", "x", [{"id": "e1", "contentId": "c1", "title": "Game", "type": "download_drm_free"}, {"id": "e2", "contentId": "c2", "title": "Key", "type": "key"}])
+        self.assertEqual(self.titles("humble"), [("c1", "Game")])
+        accounts.browser.answer = "https://dl.humble.com/a%20b.zip?sig=1"
+        with mock.patch.dict(os.environ, {downloads.URL_VARIABLE: downloads.humble_url("c1")}):
+            self.assertEqual(downloads.humble_download("c1").filename, "a b.zip")
+
+    def test_stores_without_a_list(self):
+        for store in ("riot", "rockstar", "paradox"):
+            with self.assertRaises(RuntimeError):
+                accounts.sign_in(store, store, self.cfg)
+
+
+class DownloadTests(Base):
+    def setUp(self):
+        super().setUp()
+        test = self
+        self.requests, self.files, self.cut = [], {}, 0
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                test.requests.append((self.headers["Host"], self.path, dict(self.headers)))
+                if self.path.startswith("/redirect/"):
+                    self.send_response(302)
+                    self.send_header("Location", f"http://localhost:{self.server.server_port}/{self.path[10:]}")
+                    self.end_headers()
+                    return
+                body = test.files[self.path.split("?")[0].strip("/")]
+                start = int(re.search(r"\d+", self.headers.get("Range") or "0").group())
+                self.send_response(206 if start else 200)
+                self.send_header("Content-Length", str(len(body) - start))
+                self.end_headers()
+                self.wfile.write(body[start:test.cut or None])
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        self.base = f"http://127.0.0.1:{server.server_port}"
+        accounts.save_account("itchio", {"key": "SECRET"})
+        core.save_json(accounts.OWNED_DIR / "itchio.json", {"games": [accounts._game("7", "Tiny Game", key="k")], "updated": 1})
+
+    def install(self, filename, body, silent=False):
+        self.files["f"] = body
+        source = lambda _id: downloads.Download(f"{self.base}/redirect/f", filename, {"Authorization": "Bearer SECRET"}, silent)
+        with mock.patch.dict(downloads.SOURCES, itchio=source):
+            return self.cli("install", "itch", "7")
+
+    def zipped(self, *names):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as z:
+            for name in names:
+                z.writestr(name, "MZ")
+        return out.getvalue()
+
+    def test_zip(self):
+        self.assertEqual(self.install("game.zip", self.zipped("Tiny.exe", "../../data/evil.exe")), 0)
+        entry = core.load_library()["itchio:7"]
+        self.assertEqual((entry.title, Path(entry.executable).name), ("Tiny Game", "Tiny.exe"))
+        self.assertFalse((HOME / "Games/data").exists())
+        self.assertFalse(list(downloads.DOWNLOADS_DIR.glob("itchio_7")))  # the archive isn't kept
+
+    def test_token_stays_with_the_store(self):
+        self.install("game.zip", self.zipped("a.exe"))
+        self.assertEqual([("Authorization" in headers) for _h, _p, headers in self.requests], [True, False])
+
+    def test_cut_off_download_continues(self):
+        body = self.zipped("a.exe", "b.dll")
+        self.cut = 20
+        self.assertEqual(self.install("game.zip", body), 1)
+        self.cut = 0
+        self.assertEqual(self.install("game.zip", body), 0)
+        self.assertEqual(self.requests[-1][2]["Range"], "bytes=20-")
+
+    def test_plain_exe_is_the_game(self):
+        self.assertEqual(self.install("tiny.exe", b"MZ game"), 0)
+        self.assertTrue(core.load_library()["itchio:7"].executable.endswith("Itch/7/tiny.exe"))
+
+    def test_installers_run_in_the_games_prefix(self):
+        write(BIN / "umu-run", """#!/bin/sh
+echo "$WINEPREFIX $@" >> "$HOME/runs"
+mkdir -p "$WINEPREFIX/drive_c/Program Files/Tiny" "$WINEPREFIX/drive_c/windows"
+echo xx > "$WINEPREFIX/drive_c/Program Files/Tiny/Tiny.exe"
+echo xxxxxx > "$WINEPREFIX/drive_c/windows/notepad.exe"
+""", True)
+        self.assertEqual(self.install("tiny_win.exe", b"MZ..Inno Setup.."), 0)
+        entry = core.load_library()["itchio:7"]
+        self.assertTrue(entry.executable.endswith("drive_c/Program Files/Tiny/Tiny.exe"))
+        self.assertTrue(entry.executable.startswith(entry.prefix_path))
+        self.assertNotIn("VERYSILENT", self.runs()[0])
+
+    def test_unknown_file(self):
+        self.assertEqual(self.install("game.rar", b"x"), 1)
+        self.assertIn("can't unpack", self.warn.call_args[0][0])
+
+    def test_itch_picks_the_windows_file(self):
+        upload = lambda i, name, *traits: {"id": i, "filename": name, "type": "default", "traits": list(traits)}
+        reply = {"uploads": [upload(1, "g-linux.zip", "p_linux"), upload(2, "demo.zip", "p_windows", "demo"), upload(3, "g.rar", "p_windows"), upload(4, "g.zip", "p_windows")]}
+        with mock.patch.object(core, "http_send", return_value=json.dumps(reply).encode()):
+            found = downloads.itch_download("7")
+        self.assertEqual((found.url, found.filename), ("https://api.itch.io/uploads/4/download?download_key_id=k", "g.zip"))
 
 
 class PageTest(Base):

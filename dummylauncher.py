@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import List, Optional
 
 import dummylauncher_art as art
+import dummylauncher_accounts as accounts
 import dummylauncher_core as core
+import dummylauncher_downloads as downloads
 import dummylauncher_steam as steam
 
 SHOWN_ENV = (
@@ -98,7 +100,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     for name in cfg["binaries"]:
         print(f"  {name:16s}: {core.find_tool(cfg, name)[1] or 'NOT FOUND'}")
     print("\nSigned in:")
-    for store in core.STORE_TOOLS:
+    for store in accounts.ACCOUNTS:
         print(f"  {store:16s}: {'yes' if core.is_signed_in(store, cfg) else 'no'}")
     steam_path = core.find_steam_path(cfg.get("steam_path"))
     print(f"\nSteam path      : {steam_path or 'NOT FOUND'}")
@@ -111,7 +113,26 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_login(args: argparse.Namespace) -> int:
-    core.store_login(core.canonical_store(args.store), core.load_config())
+    import dummylauncher_app as app
+    try:
+        import dummylauncher_window as window
+    except ImportError as exc:
+        raise RuntimeError(f"Signing in needs PySide6 ({exc}). Use the AppImage, or run: pip install -r requirements.txt") from exc
+    store = core.canonical_store(args.store)
+    name = app.STOREFRONT_MAP[store]["name"]
+    window.sign_in_once(lambda: accounts.sign_in(store, name, core.load_config()))
+    print(f"Signed in to {name}.")
+    return 0
+
+
+def cmd_client(args: argparse.Namespace) -> int:
+    import dummylauncher_app as app
+    return app.run_client(app.STOREFRONT_MAP[core.canonical_store(args.store)], args.extra_args)
+
+
+def cmd_setup_client(args: argparse.Namespace) -> int:
+    import dummylauncher_app as app
+    app.set_up_client(app.STOREFRONT_MAP[core.canonical_store(args.store)])
     return 0
 
 
@@ -144,13 +165,18 @@ def cmd_install(args: argparse.Namespace) -> int:
     store = core.canonical_store(args.store)
     root = Path(args.install_root or cfg["install_root"]).expanduser().absolute()
     if args.dry_run:
-        _name, cmd, target = core.install_command(store, args.app_id, root, cfg)
-        print(f"[dry-run] {core.quote_cmd(cmd)}")
+        if store in core.DIRECT_STORES:
+            target = root
+            print(f"[dry-run] would download {args.app_id} from {store}")
+        else:
+            cmd, target = core.install_command(store, args.app_id, root, cfg)
+            print(f"[dry-run] {core.quote_cmd(cmd)}")
         result = core.Installed(target, target / "game.exe", None)
     else:
-        result = core.install_game(store, args.app_id, root, cfg)
+        install = downloads.install if store in core.DIRECT_STORES else core.install_game
+        result = install(store, args.app_id, root, cfg)
     if not result.exe:
-        print(f"Installed to {result.install_dir}, but no game .exe was found. Use 'hook' with the .exe path.")
+        print(f"Installed to {result.install_dir}, but the game's .exe wasn't found. Use Add a Game to choose it.")
         return 1
     register(args, cfg, store, args.app_id, args.title or result.title or args.app_id, result.install_dir, result.exe)
     if args.dry_run:
@@ -176,7 +202,9 @@ def cmd_hook(args: argparse.Namespace) -> int:
 
 def cmd_launch(args: argparse.Namespace) -> int:
     entry = find_entry(args.key)
-    run = core.game_run(entry, core.load_config(), args.extra_args, disable_fixes=args.disable_fixes)
+    cfg = core.load_config()
+    signed = core.epic_launch_args(entry.store_id, cfg) if entry.store == "egs" and not args.dry_run else []
+    run = core.game_run(entry, cfg, [*args.extra_args, *signed], disable_fixes=args.disable_fixes)
     if args.dry_run:
         print_run(run)
         return 0
@@ -263,7 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
     command("update-umu-db", cmd_update_umu_db, "Refresh the cached umu-database.csv.")
 
     p = command("login", cmd_login, "Sign in to a store.")
-    p.add_argument("store", choices=["epic", "egs", "gog", "amazon", "itch", "itchio"])
+    p.add_argument("store", choices=sorted(a for a, store in core.STORE_ALIASES.items() if store in accounts.ACCOUNTS))
 
     p = command("match", cmd_match, "Match a title to a Steam AppID / UMU_ID.")
     p.add_argument("title")
@@ -273,8 +301,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--offline", action="store_true", help="Don't use the network.")
 
     p = command("install", cmd_install, "Install a game with its store's tool and hook it.")
-    p.add_argument("store", choices=["epic", "egs", "gog", "amazon", "itch", "itchio"])
-    p.add_argument("app_id", help="Store app ID (legendary app name, GOG ID, nile ID, itch user/game:channel).")
+    p.add_argument("store", choices=sorted(a for a, store in core.STORE_ALIASES.items() if store in core.INSTALLABLE))
+    p.add_argument("app_id", help="Store app ID (Epic app name, GOG ID, Amazon product ID, itch.io game number).")
     p.add_argument("--title", default=None, help="Game title used for matching.")
     p.add_argument("--install-root", default=None, help="Override the base install folder.")
     add_register_options(p)
@@ -291,6 +319,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--disable-fixes", action="store_true", help="Set PROTONFIXES_DISABLE=1 for testing.")
     p.add_argument("--dry-run", action="store_true", help="Show the environment and command without launching.")
     p.add_argument("extra_args", nargs="*", help="Arguments for the game, after '--' (launch KEY -- -windowed).")
+
+    clients = sorted(a for a, store in core.STORE_ALIASES.items() if store not in ("none", "itchio", "zoomplatform", "humble"))
+    p = command("client", cmd_client, "Open a store's own Windows app.")
+    p.add_argument("store", choices=clients)
+    p.add_argument("extra_args", nargs="*")
+    p = command("setup-client", cmd_setup_client, "Download and install a store's own Windows app.")
+    p.add_argument("store", choices=clients)
 
     command("list", cmd_list, "List hooked games.")
 

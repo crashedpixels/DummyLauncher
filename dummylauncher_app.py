@@ -2,8 +2,8 @@
 """
 dummylauncher_app - Local web app for DummyLauncher, on http://127.0.0.1:<port>.
 
-Game library, storefront logins and Windows clients in their own Proton
-prefixes, store installs, SteamID/UMU_ID matching, cover art and Heroic import.
+Game library, store accounts and installs, stores' own Windows apps in their
+own Proton prefixes, SteamID/UMU_ID matching, cover art and Heroic import.
 Python 3.9+ standard library only; shared logic lives in dummylauncher_core.py.
 """
 
@@ -14,22 +14,22 @@ import hmac
 import itertools
 import json
 import mimetypes
+import os
 import secrets
-import shlex
-import shutil
 import subprocess
 import threading
 import urllib.parse
-import webbrowser
 from collections import deque
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+import dummylauncher_accounts as accounts
 import dummylauncher_art as art
 import dummylauncher_core as core
-import dummylauncher_owned as owned
+import dummylauncher_downloads as downloads
+import dummylauncher_jobs as jobs
 import dummylauncher_steam as steam
 from dummylauncher_ui import APP_HTML
 
@@ -43,121 +43,125 @@ STOREFRONTS: List[Dict] = [
     {
         "id": "egs",
         "name": "Epic Games Store",
-        "kind": "cli",
+        "kind": "direct",
         "store_url": "https://store.epicgames.com/en-US/",
         "download_url": "https://store.epicgames.com/en-US/download",
         "client_rel_exe": "drive_c/Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win32/EpicGamesLauncher.exe",
-        "notes": "Sign in to download your Epic games.",
+        "notes": "Install and play your Epic games.",
         "short": "Epic",
     },
     {
         "id": "gog",
         "name": "GOG",
-        "kind": "cli",
+        "kind": "direct",
         "store_url": "https://www.gog.com/en/games",
         "download_url": "https://www.gog.com/galaxy",
         "client_rel_exe": "drive_c/Program Files (x86)/GOG Galaxy/GalaxyClient.exe",
-        "notes": "Sign in to download your DRM-free GOG games.",
+        "notes": "Install and play your DRM-free GOG games.",
         "short": "GOG",
     },
     {
         "id": "amazon",
         "name": "Amazon Games",
-        "kind": "cli",
+        "kind": "direct",
         "store_url": "https://gaming.amazon.com/home",
         "download_url": "https://gaming.amazon.com/intro",
         "client_rel_exe": "drive_c/users/steamuser/AppData/Local/Amazon Games/App/Amazon Games.exe",
-        "notes": "Sign in to download your Prime Gaming games.",
+        "notes": "Install and play your Prime Gaming games.",
         "short": "Amazon",
     },
     {
         "id": "itchio",
         "name": "itch.io",
-        "kind": "cli",
+        "kind": "direct",
         "store_url": "https://itch.io/games",
         "download_url": "https://itch.io/app",
         "client_rel_exe": "",
-        "notes": "Sign in to download games from itch.io.",
+        "notes": "Install and play your itch.io games. Signing in uses an API key from itch.io.",
         "short": "itch.io",
     },
     {
         "id": "ubisoft",
         "name": "Ubisoft Connect",
-        "kind": "prefix",
+        "kind": "client",
         "store_url": "https://store.ubisoft.com/",
         "download_url": "https://www.ubisoft.com/en-us/ubisoft-connect",
         "client_rel_exe": "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe",
-        "notes": "Install Ubisoft Connect once, then sign in and get your games inside it.",
+        "notes": "Games install and start through Ubisoft Connect, which DummyLauncher sets up for you.",
         "short": "Ubisoft",
+        "installer_url": "https://static3.cdn.ubi.com/orbit/launcher_installer/UbisoftConnectInstaller.exe",
     },
     {
         "id": "ea",
         "name": "EA App",
-        "kind": "prefix",
+        "kind": "client",
         "store_url": "https://www.ea.com/games/library/pc-download",
         "download_url": "https://www.ea.com/ea-app",
         "client_rel_exe": "drive_c/Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe",
-        "notes": "Install the EA app once, then sign in and get your games inside it.",
+        "notes": "Games install and start through the EA app, which DummyLauncher sets up for you.",
         "short": "EA",
+        "installer_url": "https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe",
     },
     {
         "id": "battlenet",
         "name": "Battle.net",
-        "kind": "prefix",
+        "kind": "client",
         "store_url": "https://shop.battle.net/",
         "download_url": "https://download.battle.net/en-us/desktop",
         "client_rel_exe": "drive_c/Program Files (x86)/Battle.net/Battle.net.exe",
-        "notes": "Install Battle.net once, then sign in and get your games inside it.",
+        "notes": "Games install and start through Battle.net, which DummyLauncher sets up for you.",
         "short": "Battle.net",
+        "installer_url": "https://www.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live",
     },
     {
         "id": "rockstar",
         "name": "Rockstar Games",
-        "kind": "prefix",
+        "kind": "client",
         "store_url": "https://store.rockstargames.com/",
         "download_url": "https://socialclub.rockstargames.com/rockstar-games-launcher",
         "client_rel_exe": "drive_c/Program Files/Rockstar Games/Launcher/Launcher.exe",
-        "notes": "Install the Rockstar launcher once, then sign in and get your games inside it.",
+        "notes": "Rockstar has no way for other apps to list your games. Sign in inside its own app.",
         "short": "Rockstar",
+        "installer_url": "https://gamedownloads.rockstargames.com/public/installer/Rockstar-Games-Launcher.exe",
     },
     {
         "id": "riot",
         "name": "Riot Client",
-        "kind": "prefix",
+        "kind": "client",
         "store_url": "https://www.riotgames.com/",
         "download_url": "https://www.leagueoflegends.com/en-us/download/",
         "client_rel_exe": "drive_c/Riot Games/Riot Client/RiotClientServices.exe",
-        "notes": "Games that need Vanguard anti-cheat, such as Valorant and League of Legends, don't run on Linux.",
+        "notes": "Riot's games are free and need its own app. Valorant and League of Legends don't run on Linux.",
         "short": "Riot",
     },
     {
         "id": "paradox",
         "name": "Paradox Launcher",
-        "kind": "prefix",
+        "kind": "client",
         "store_url": "https://www.paradoxinteractive.com/games",
         "download_url": "https://www.paradoxinteractive.com/our-games/discover",
         "client_rel_exe": "",
-        "notes": "Install the Paradox launcher once, then get your games inside it.",
+        "notes": "Paradox has no way for other apps to list your games. Sign in inside its own app.",
         "short": "Paradox",
     },
     {
         "id": "zoomplatform",
         "name": "ZOOM Platform",
-        "kind": "web",
+        "kind": "direct",
         "store_url": "https://www.zoom-platform.com/",
         "download_url": "https://www.zoom-platform.com/library",
         "client_rel_exe": "",
-        "notes": "Download a game's installer from the website, install it, then use Add a Game.",
+        "notes": "Install and play your ZOOM Platform games.",
         "short": "ZOOM",
     },
     {
         "id": "humble",
-        "name": "Humble Store",
-        "kind": "web",
+        "name": "Humble Bundle",
+        "kind": "direct",
         "store_url": "https://www.humblebundle.com/store",
         "download_url": "https://www.humblebundle.com/home/library",
         "client_rel_exe": "",
-        "notes": "Download DRM-free games from the website, then use Add a Game.",
+        "notes": "Install and play your DRM-free Humble games.",
         "short": "Humble",
     },
 ]
@@ -213,28 +217,6 @@ def start_logged(run: core.RunSpec, key: str, name: str, is_game: bool = True) -
         raise RuntimeError(f"{name} failed to start (exit code {code}). {lines[-1] if lines else ''} Log: {path}")
 
 
-def open_in_terminal(cmd: List[str], title: str) -> str:
-    """Run an interactive command in the user's terminal emulator."""
-    line = f"{core.quote_cmd(cmd)}; echo; read -r -p 'Press Enter to close...' _"
-    terminals = {
-        "kitty": ["--title", title, "bash", "-c", line],
-        "konsole": ["-p", f"tabtitle={title}", "-e", "bash", "-c", line],
-        "gnome-terminal": ["--title", title, "--", "bash", "-c", line],
-        "ptyxis": ["-T", title, "--", "bash", "-c", line],
-        "xfce4-terminal": ["--title", title, "-e", f"bash -c {shlex.quote(line)}"],
-        "alacritty": ["-t", title, "-e", "bash", "-c", line],
-        "foot": ["-T", title, "bash", "-c", line],
-        "xterm": ["-T", title, "-e", "bash", "-c", line],
-    }
-    for name, args in terminals.items():
-        path = shutil.which(name)
-        if path:
-            proc = subprocess.Popen([path, *args], start_new_session=True)
-            threading.Thread(target=proc.wait, daemon=True).start()
-            return name
-    raise RuntimeError(f"No supported terminal found. Run this yourself: {core.quote_cmd(cmd)}")
-
-
 class Client:
     """A store's Windows client: where it lives, and whether we have it or only its installer."""
 
@@ -266,18 +248,45 @@ def load_clients() -> Dict[str, Client]:
     return {sf["id"]: Client(sf, state) for sf in STOREFRONTS}
 
 
+def run_client(sf: Dict, args: List[str], exe: Optional[Path] = None) -> int:
+    """Run a store's Windows app, or the installer given, until it closes."""
+    client = load_clients()[sf["id"]]
+    exe = exe or (client.exe if client.ready else None)
+    if not exe:
+        raise RuntimeError(f"The {sf['name']} app isn't set up yet.")
+    return downloads.run_in_prefix(sf["id"], client.prefix, exe, args, core.load_config(), f"umu-{sf['id']}")
+
+
+def set_up_client(sf: Dict) -> None:
+    client = load_clients()[sf["id"]]
+    installer = None if client.ready else client.exe
+    if not client.ready and not installer:
+        if not sf.get("installer_url"):
+            raise RuntimeError(f"Get the {sf['name']} installer from its website first, then use Choose installer.")
+        print(f"Getting {sf['name']}...", flush=True)
+        name = f"{sf['id']}-setup.exe"
+        installer = downloads.fetch(downloads.Download(sf["installer_url"], name, {}), downloads.DOWNLOADS_DIR / "clients")
+        with installer.open("rb") as fh:
+            if fh.read(2) != b"MZ":
+                installer.unlink()
+                raise RuntimeError(f"The {sf['name']} download wasn't a Windows program. Get it from the website instead.")
+    if not client.ready:
+        print("Follow the installer, which opens in a new window. Close the app when it asks you to sign in.", flush=True)
+        run_client(sf, [], installer)
+        if not load_clients()[sf["id"]].ready:
+            raise RuntimeError(f"{sf['name']} wasn't installed. Try again, or choose its installer yourself.")
+
+
 def storefront_status(cfg: Dict) -> List[Dict]:
     clients = load_clients()
     out = []
     for sf in STOREFRONTS:
         client = clients[sf["id"]]
-        tools = core.STORE_TOOLS.get(sf["id"], ())
         out.append({
             **sf,
-            "tools": " or ".join(tools),
-            "cli_installed": bool(tools and core.find_tool(cfg, *tools)[1]),
-            "authenticated": core.is_signed_in(sf["id"], cfg),
-            "supports_client": bool(sf["client_rel_exe"] or sf["kind"] == "prefix"),
+            "can_sign_in": sf["id"] in accounts.ACCOUNTS,
+            "authenticated": sf["id"] in accounts.ACCOUNTS and core.is_signed_in(sf["id"], cfg),
+            "supports_client": bool(sf["client_rel_exe"] or sf["kind"] == "client"),
             "client_exe": str(client.exe or ""),
             "client_ready": client.ready,
         })
@@ -312,7 +321,20 @@ def get_store(body: Dict) -> Dict:
 
 
 def api_games(body: Dict) -> Dict:
-    return {"games": [asdict(g) for g in core.load_library().values()]}
+    """Installed games, and the rest of what the user owns on the stores they're signed in to."""
+    cfg = core.load_config()
+    library = core.load_library()
+    owned = []
+    updated = {}
+    for sf in STOREFRONTS:
+        store = sf["id"]
+        if store not in accounts.ACCOUNTS or not core.is_signed_in(store, cfg):
+            continue
+        saved = accounts.saved_games(store)
+        updated[store] = saved["updated"]
+        owned += [{"store": store, "id": g["id"], "title": g["title"], "image": g["image"], "key": core.game_key(store, g["id"])}
+                  for g in saved["games"] if core.game_key(store, g["id"]) not in library]
+    return {"games": [asdict(g) for g in library.values()], "owned": owned, "updated": updated}
 
 
 def api_storefronts(body: Dict) -> Dict:
@@ -407,11 +429,8 @@ def api_hook(body: Dict) -> Dict:
     return {"ok": True, "game": asdict(entry)}
 
 
-def api_owned(body: Dict) -> Dict:
-    store = text(body, "store")
-    result = owned.owned_games(store, core.load_config(), refresh=bool(body.get("refresh")))
-    have = core.load_library()
-    return {**result, "games": [{**g, "installed": core.game_key(store, g["id"]) in have} for g in result["games"]]}
+def api_refresh(body: Dict) -> Dict:
+    return {"ok": True, "count": len(accounts.refresh_games(get_store(body)["id"], core.load_config())["games"])}
 
 
 def api_browse(body: Dict) -> Dict:
@@ -447,26 +466,49 @@ def api_browse(body: Dict) -> Dict:
 
 def api_install(body: Dict) -> Dict:
     store, app_id, title = core.canonical_store(text(body, "store")), text(body, "app_id"), text(body, "title")
-    if store not in core.STORE_TOOLS or not app_id or app_id.startswith("-"):
-        raise ValueError("Choose a supported store and enter its app ID.")
+    if store not in core.INSTALLABLE or not app_id or app_id.startswith("-"):
+        raise ValueError("Choose a supported store and enter the game's ID.")
     cfg = core.load_config()
-    if not core.find_tool(cfg, *core.STORE_TOOLS[store])[1]:
-        raise RuntimeError(f"Install {' or '.join(core.STORE_TOOLS[store])} first.")
     if not core.is_signed_in(store, cfg):
         raise RuntimeError("Sign in to this store first, under Stores.")
-    cmd = [*core.cli_command(), "install", store, app_id]
+    args = ["install", store, app_id]
     if title:
-        cmd.append(f"--title={title}")
-    open_in_terminal(cmd, f"Install: {title or app_id}")
-    return {"ok": True, "message": "Installing in a terminal window. The game appears in your library when it finishes."}
+        args.append(f"--title={title}")
+    humble = (lambda: {downloads.URL_VARIABLE: downloads.humble_url(app_id)}) if store == "humble" else None
+    job = jobs.queue.add(core.game_key(store, app_id), title or app_id, args, humble)
+    return {"ok": True, "job": job.public()}
+
+
+def api_jobs(body: Dict) -> Dict:
+    return {"jobs": jobs.queue.list()}
+
+
+def api_cancel_job(body: Dict) -> Dict:
+    jobs.queue.cancel(int(body.get("id") or 0))
+    return {"ok": True}
+
+
+def api_clear_jobs(body: Dict) -> Dict:
+    jobs.queue.clear()
+    return {"ok": True}
+
+
+def first_run_note(cfg: Dict) -> str:
+    """umu-run downloads what's missing before the first game, which can take a while."""
+    if (core.XDG_DATA_HOME / "umu").is_dir() or not core.umu_binary(cfg):
+        return ""
+    return " The first game takes several minutes, because Proton and its files are downloaded first."
 
 
 def api_launch(body: Dict) -> Dict:
     entry = get_game(body)
-    run = core.game_run(entry, core.load_config())
+    cfg = core.load_config()
+    env = core.game_run(entry, cfg).env  # also checks that there's something to run it with
     Path(entry.prefix_path).mkdir(parents=True, exist_ok=True)
-    start_logged(run, entry.key, entry.title)
-    return {"ok": True, "message": f"Launching {entry.title} ({run.env['GAMEID']})"}
+    note = first_run_note(cfg)
+    # Through the command line, whose process keeps the AppImage's files available after the app closes.
+    start_logged(core.RunSpec([*core.cli_command(), "launch", entry.key], dict(os.environ), None), entry.key, entry.title)
+    return {"ok": True, "message": f"Launching {entry.title} ({env['GAMEID']}).{note}"}
 
 
 def api_log(body: Dict) -> Dict:
@@ -532,19 +574,30 @@ def flush_steam_queue(stop: threading.Event) -> None:
 def api_open_url(body: Dict) -> Dict:
     sf = get_store(body)
     url = sf["download_url"] if body.get("which") == "download" else sf["store_url"]
-    webbrowser.open(url)
-    return {"ok": True, "message": f"Opened {url}"}
+    accounts.need_browser().open_site(sf["id"], sf["name"], url)
+    return {"ok": True}
 
 
 def api_login(body: Dict) -> Dict:
+    """Answers once the user has finished signing in."""
     sf = get_store(body)
-    names = core.STORE_TOOLS.get(sf["id"])
-    if not names:
-        raise RuntimeError(f"Sign in inside the {sf['name']} client.")
-    if not core.find_tool(core.load_config(), *names)[1]:
-        raise RuntimeError(f"Install {' or '.join(names)} first.")
-    terminal = open_in_terminal([*core.cli_command(), "login", sf["id"]], f"Login: {sf['name']}")
-    return {"ok": True, "message": f"Continue signing in to {sf['name']} in the {terminal} window."}
+    accounts.sign_in(sf["id"], sf["name"], core.load_config())
+    return {"ok": True, "message": f"Signed in to {sf['name']}. Getting your games…"}
+
+
+def api_logout(body: Dict) -> Dict:
+    sf = get_store(body)
+    if sf["id"] not in accounts.ACCOUNTS:
+        raise ValueError(f"DummyLauncher isn't signed in to {sf['name']}.")
+    accounts.sign_out(sf["id"], core.load_config())
+    return {"ok": True, "message": f"Signed out of {sf['name']}. Installed games stay in your library."}
+
+
+def set_client(sf: Dict, path: Path) -> None:
+    with core.data_lock():
+        state = core.load_user_json(core.LAUNCHER_STATE_PATH)
+        state[sf["id"]] = {**(state.get(sf["id"]) or {}), "client_exe": str(path)}
+        core.save_user_json(core.LAUNCHER_STATE_PATH, state)
 
 
 def api_set_client(body: Dict) -> Dict:
@@ -553,34 +606,31 @@ def api_set_client(body: Dict) -> Dict:
     path = Path(raw).expanduser().absolute()
     if not raw or not path.is_file() or path.suffix.lower() not in (".exe", ".msi"):
         raise ValueError(f"'{raw}' is not an existing .exe or .msi file.")
-    with core.data_lock():
-        state = core.load_user_json(core.LAUNCHER_STATE_PATH)
-        state[sf["id"]] = {**(state.get(sf["id"]) or {}), "client_exe": str(path)}
-        core.save_user_json(core.LAUNCHER_STATE_PATH, state)
-    client = load_clients()[sf["id"]]
-    if client.ready:
-        return {"ok": True, "message": f"{sf['name']} client is ready."}
-    return {"ok": True, "message": f"Installer chosen. Click Run installer to set up {sf['name']}."}
+    set_client(sf, path)
+    if load_clients()[sf["id"]].ready:
+        return {"ok": True, "message": f"The {sf['name']} app is ready."}
+    return {"ok": True, "message": f"Installer chosen. Click Set up to install {sf['name']}."}
+
+
+def api_setup_client(body: Dict) -> Dict:
+    sf = get_store(body)
+    if not load_clients()[sf["id"]].exe and not sf.get("installer_url"):
+        raise RuntimeError(f"Get the {sf['name']} installer from its website first.")
+    job = jobs.queue.add(f"client:{sf['id']}", f"{sf['name']} app", ["setup-client", sf["id"]])
+    return {"ok": True, "job": job.public()}
 
 
 def api_launch_client(body: Dict) -> Dict:
     sf = get_store(body)
-    client = load_clients()[sf["id"]]
-    if not client.exe:
-        raise RuntimeError(f"No {sf['name']} client yet. Download it, then choose its installer.")
-    cfg = core.load_config()
-    steam_path = core.find_steam_path(cfg.get("steam_path"))
-    proton = core.pick_proton(None, cfg, steam_path)
-    run = core.RunSpec(
-        core.build_proton_cmd(str(client.exe), cfg, proton),
-        core.build_proton_env(sf["id"], str(client.prefix), f"umu-{sf['id']}", proton, cfg, steam_path),
-        str(client.exe.parent),
-    )
-    client.prefix.mkdir(parents=True, exist_ok=True)
+    if not load_clients()[sf["id"]].ready:
+        return api_setup_client(body)
+    args: List[str] = []
+    game_id = text(body, "game_id")
+    if sf["id"] == "ea" and game_id:  # the EA app installs the game first if it has to
+        args = ["--", "origin2://game/launch?" + urllib.parse.urlencode({"offerIds": game_id, "autoDownload": 1})]
+    run = core.RunSpec([*core.cli_command(), "client", sf["id"], *args], dict(os.environ), None)
     start_logged(run, f"client-{sf['id']}", sf["name"], is_game=False)
-    if client.ready:
-        return {"ok": True, "message": f"Launched {sf['name']}."}
-    return {"ok": True, "message": f"Running the {sf['name']} installer. When it's done, Open client appears here."}
+    return {"ok": True, "message": f"Opening {sf['name']}…{first_run_note(core.load_config())}"}
 
 
 GET_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
@@ -589,6 +639,7 @@ GET_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
     "/api/config": api_get_config,
     "/api/status": api_status,
     "/api/exits": api_exits,
+    "/api/jobs": api_jobs,
 }
 POST_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
     "/api/config": api_set_config,
@@ -596,7 +647,9 @@ POST_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
     "/api/match": api_match,
     "/api/override": api_override,
     "/api/games/hook": api_hook,
-    "/api/owned": api_owned,
+    "/api/games/refresh": api_refresh,
+    "/api/jobs/cancel": api_cancel_job,
+    "/api/jobs/clear": api_clear_jobs,
     "/api/browse": api_browse,
     "/api/games/install": api_install,
     "/api/games/launch": api_launch,
@@ -608,6 +661,8 @@ POST_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
     "/api/art/fetch": api_fetch_art,
     "/api/storefronts/open-url": api_open_url,
     "/api/storefronts/login": api_login,
+    "/api/storefronts/logout": api_logout,
+    "/api/storefronts/setup-client": api_setup_client,
     "/api/storefronts/set-client": api_set_client,
     "/api/storefronts/launch-client": api_launch_client,
 }
@@ -763,6 +818,7 @@ def main() -> int:
         return 0
     finally:
         stop.set()
+        jobs.queue.close()
 
 
 if __name__ == "__main__":

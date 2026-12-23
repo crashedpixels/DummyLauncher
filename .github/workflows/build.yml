@@ -40,6 +40,9 @@ jobs:
         run: |
           export HOME="$(mktemp -d)" APPIMAGE_EXTRACT_AND_RUN=1
           ./DummyLauncher-x86_64.AppImage --cli list
+          for tool in legendary gogdl nile umu-run; do
+            build_appimage/DummyLauncher.AppDir/usr/bin/tools/$tool --version
+          done
           xvfb-run -a bash -c '
             ./DummyLauncher-x86_64.AppImage & app=$!
             timeout 60 xdotool search --sync --onlyvisible --name "^DummyLauncher$"
