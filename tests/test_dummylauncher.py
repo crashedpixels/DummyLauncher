@@ -208,6 +208,17 @@ class CliTests(Base):
         self.assertEqual(self.cli("launch", "Portal", "--", "-windowed"), 0)
         self.assertEqual(len(self.runs()), 1)
 
+    def test_other_apps_can_see_which_game_runs(self):
+        entry = self.add_portal()
+        core.save_json(core.RUNNING_DIR / "1.json", {"key": "x", "pid": 1, "started": -1})  # its launcher was killed
+        with core.mark_running(entry):
+            (path,) = core.RUNNING_DIR.glob("*.json")
+            self.assertEqual(json.loads(path.read_text()),
+                             {"key": entry.key, "pid": os.getpid(), "started": core.process_start(os.getpid())})
+        self.assertEqual(list(core.RUNNING_DIR.iterdir()), [])
+        with mock.patch.object(core, "save_json", side_effect=PermissionError("read-only")), core.mark_running(entry):
+            pass  # the game still starts
+
     def test_fix_stub_uses_the_name_protonfixes_looks_for(self):
         path = core.write_localfix_stub(self.add_portal())
         self.assertEqual(path, HOME / ".config/protonfixes/localfixes/umu-400.py")

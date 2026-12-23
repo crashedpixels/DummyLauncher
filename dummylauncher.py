@@ -217,7 +217,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
         print_run(run)
         return 0
     Path(entry.prefix_path).mkdir(parents=True, exist_ok=True)
-    return subprocess.run(run.cmd, env=run.env, cwd=run.cwd, check=False).returncode
+    with core.mark_running(entry):
+        return subprocess.run(run.cmd, env=run.env, cwd=run.cwd, check=False).returncode
 
 
 def cmd_list(args: argparse.Namespace) -> int:

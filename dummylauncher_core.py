@@ -53,6 +53,7 @@ LIBRARY_PATH = CONFIG_DIR / "library.json"
 OVERRIDES_PATH = CONFIG_DIR / "overrides.json"
 LAUNCHER_STATE_PATH = CONFIG_DIR / "launchers.json"
 CLI_PATH = CONFIG_DIR / "cli.json"
+RUNNING_DIR = CONFIG_DIR / "running"
 GOG_AUTH_PATH = CONFIG_DIR / "gog_auth.json"
 UMU_DB_CACHE = CACHE_DIR / "umu-database.csv"
 STEAM_CACHE_PATH = CACHE_DIR / "steam_search_cache.json"
@@ -1192,6 +1193,33 @@ def publish_cli() -> None:
     command = cli_command(persistent=True)
     if load_json(CLI_PATH, None) != {"command": command}:
         save_json(CLI_PATH, {"command": command})
+
+
+def process_start(pid: int) -> Optional[int]:
+    """When a process started, in clock ticks since boot. None if it's gone. Tells a reused PID apart."""
+    try:
+        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+@contextlib.contextmanager
+def mark_running(entry: GameEntry) -> Iterator[None]:
+    """Tell other apps (DummyDeck) that a game runs. A killed launcher leaves its file, so check its process too."""
+    path = RUNNING_DIR / f"{os.getpid()}.json"
+    try:
+        for old in RUNNING_DIR.glob("*.json"):
+            data = load_json(old, None)
+            if not isinstance(data, dict) or process_start(data.get("pid", 0)) != data.get("started"):
+                old.unlink(missing_ok=True)
+        save_json(path, {"key": entry.key, "pid": os.getpid(), "started": process_start(os.getpid())})
+    except OSError as exc:
+        warn(f"DummyDeck won't notice this game: {exc}")  # no reason to keep someone from playing
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
 
 
 def desktop_quote(arg: str) -> str:
