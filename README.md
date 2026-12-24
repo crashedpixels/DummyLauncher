@@ -120,7 +120,9 @@ chmod +x DummyLauncher-x86_64.AppImage
 ```
 
 ## Making a release
-On GitHub, open **Releases > Draft a new release**, create a tag such as `v1.0.0` and publish it. GitHub builds the AppImage and adds it to the release a few minutes later. Pushing a `v*` tag does the same.
+On GitHub, open **Releases > Draft a new release**, create a tag such as `v1.0.0` and publish it. GitHub builds the AppImage and adds it to the release a few minutes later.
+
+Release notes come from `release-notes/<tag>.md`, such as `release-notes/v1.0.0-beta7.md`. Commit the file before publishing and leave the release's description empty; the build fills it in. A description you write yourself is kept. Pushing a `v*` tag does the same.
 
 ## Building the AppImage
 This needs `curl`, `patchelf` and the libraries listed in `.github/workflows/build.yml`.

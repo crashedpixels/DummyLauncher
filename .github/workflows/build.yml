@@ -58,8 +58,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            options=(--verify-tag --generate-notes)
+          notes="release-notes/$TAG.md"
+          if body=$(gh release view "$TAG" --json body --jq .body 2>/dev/null); then
+            # Published from GitHub's page: fill in the description only if it was left empty
+            if [ -z "$body" ] && [ -f "$notes" ]; then gh release edit "$TAG" --notes-file "$notes"; fi
+          else
+            options=(--verify-tag)
+            if [ -f "$notes" ]; then options+=(--notes-file "$notes"); else options+=(--generate-notes); fi
             [[ "$TAG" == *-* ]] && options+=(--prerelease) # such as v1.0.0-beta1
             gh release create "$TAG" "${options[@]}"
           fi
