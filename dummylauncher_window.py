@@ -1,6 +1,6 @@
 """
-dummylauncher_window - Shows the interface in the app's own window, and stores'
-sign-in pages and websites in windows beside it.
+dummylauncher_window - Shows the interface in the app's own window, with stores'
+websites beside the sidebar and their sign-in pages in windows of their own.
 
 Needs PySide6 (Qt), which is included in the AppImage.
 """
@@ -18,15 +18,15 @@ import tempfile
 import threading
 from pathlib import Path
 from concurrent.futures import Future
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 import shiboken6
-from PySide6.QtCore import QLocale, QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap
+from PySide6.QtCore import QLocale, QObject, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineProfile, QWebEngineScript
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 import dummylauncher_accounts as accounts
 import dummylauncher_core as core
@@ -37,6 +37,7 @@ SOCKET = str(Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / 
 SESSIONS_DIR = core.DATA_DIR / "sessions"  # like a browser's profile folder: holds sign-ins
 READ_TIMEOUT = 180
 SIGNIN_WINDOW = core.TOOLS_DIR / "signin" / "signin-window"  # only in the AppImage
+SIDEBAR = 256  # as wide as the page's own
 CLONE_NEWUSER, CLONE_NEWPID = 0x10000000, 0x20000000
 
 
@@ -66,22 +67,46 @@ class Page(QWebEnginePage):
 class StorePage(QWebEnginePage):
     """A store's website. It has no access to our own page or its token."""
 
-    going = Signal(QUrl)
-    def __init__(self, profile, parent, windows) -> None:
+
+    def __init__(self, profile, parent, windows, tabs_here: bool = False) -> None:
         super().__init__(profile, parent)
         self.windows = windows
+        self.tabs_here = tabs_here  # links that ask for a new tab open in this page instead
         self.setBackgroundColor(QColor(255, 255, 255))
 
     def acceptNavigationRequest(self, url, _type, is_main_frame) -> bool:
+        if is_main_frame and url.scheme() == "http":  # an old link: every store has https
+            secure = QUrl(url)
+            secure.setScheme("https")
+            QTimer.singleShot(0, self, lambda: self.load(secure))
+            return False
         return url.scheme() == "https" or (not is_main_frame and url.scheme() in ("about", "data", "blob")) or url.toString() == "about:blank"
 
-    def createWindow(self, _type):  # such as "Sign in with Google"
+    def createWindow(self, kind):
+        if self.tabs_here and kind != QWebEnginePage.WebWindowType.WebDialog:
+            return NewTab(self)
+        # such as "Sign in with Google"
         window = StoreWindow(self.windows, self.profile(), self.windows.main)
         window.show()
         return window.page
 
     def javaScriptConsoleMessage(self, *_args) -> None:  # stores' own noise
         return
+
+
+class NewTab(QWebEnginePage):
+    """Stands in for a new tab, and sends its address to the page that asked for it."""
+
+    def __init__(self, page: StorePage) -> None:
+        super().__init__(page.profile(), page)
+        self.page = page
+
+    def acceptNavigationRequest(self, url, _type, _is_main_frame) -> bool:
+        if url.scheme() not in ("http", "https"):  # some sites open an empty tab first
+            return True
+        QTimer.singleShot(0, self.page, lambda: self.page.load(url))
+        self.deleteLater()
+        return False
 
 
 class StoreWindow(QWidget):
@@ -127,9 +152,10 @@ class Windows(QObject, accounts.Browser):
 
     def __init__(self) -> None:
         super().__init__()
-        self.main: Optional[QWidget] = None
+        self.main: Optional[MainWindow] = None
         self.open: List[StoreWindow] = []
         self.pages: List[StorePage] = []
+        self.forgotten: Set[str] = set()
         self.helpers: List[subprocess.Popen] = []
         self.closing = False
         self.profiles: Dict[str, QWebEngineProfile] = {}
@@ -152,21 +178,20 @@ class Windows(QObject, accounts.Browser):
         except TimeoutError as exc:
             raise RuntimeError("The store's page took too long to answer. Try again.") from exc
 
-    def profile(self, store: str, keep: bool) -> QWebEngineProfile:
+    def profile(self, store: str) -> QWebEngineProfile:
+        """The store's saved session, shared by its sign-in page and its website, so one sign-in covers both."""
+        self.forgotten.discard(store)
+        if store in self.profiles:
+            return self.profiles[store]
         # Some sign-in pages refuse embedded browsers by name. This is an ordinary Chromium.
         agent = re.sub(r" ?QtWebEngine/\S+", "", QWebEngineProfile.defaultProfile().httpUserAgent())
-        if keep and store in self.profiles:
-            return self.profiles[store]
-        if keep:
-            SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-            SESSIONS_DIR.chmod(0o700)
-            profile = QWebEngineProfile(f"store-{store}", self)
-            profile.setPersistentStoragePath(str(SESSIONS_DIR / store))
-            profile.setCachePath(str(core.CACHE_DIR / "sessions" / store))
-            profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
-            self.profiles[store] = profile
-        else:
-            profile = QWebEngineProfile(self)  # keeps nothing on disk
+        SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+        SESSIONS_DIR.chmod(0o700)
+        self.profiles[store] = profile = QWebEngineProfile(f"store-{store}", self)
+        profile.setPersistentStoragePath(str(SESSIONS_DIR / store))
+        profile.setCachePath(str(core.CACHE_DIR / "sessions" / store))
+        profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+        profile.downloadRequested.connect(lambda item: self.download(store, item))
         profile.setHttpUserAgent(agent)
         # Qt sends no language at all, unlike any real browser, which also puts bot checks off.
         languages = [name for name in QLocale.system().uiLanguages() if re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?", name)]
@@ -181,7 +206,7 @@ class Windows(QObject, accounts.Browser):
                 return answer  # otherwise, carry on with the user's web browser
 
         def start(future: Future) -> None:
-            window = StoreWindow(self, self.profile(store, page.keep), self.main)
+            window = StoreWindow(self, self.profile(store), self.main)
             window.setWindowTitle(f"Sign in to {name}")
             done = re.compile(page.done)
 
@@ -295,7 +320,7 @@ class Windows(QObject, accounts.Browser):
         world = QWebEngineScript.ScriptWorldId.ApplicationWorld
 
         def start(future: Future) -> None:
-            page = StorePage(self.profile(store, True), self, self)
+            page = StorePage(self.profile(store), self, self)
             self.pages.append(page)
             timer, limit = QTimer(page), QTimer(page)
 
@@ -334,6 +359,7 @@ class Windows(QObject, accounts.Browser):
 
         def start(future: Future) -> None:
             profile = self.profiles.get(store)
+            self.forgotten.add(store)
             if profile:
                 profile.cookieStore().deleteAllCookies()
                 profile.clearHttpCache()
@@ -343,45 +369,50 @@ class Windows(QObject, accounts.Browser):
 
         self._ask(start, 30)
 
-    def open_site(self, store: str, name: str, url: str) -> None:
-        import dummylauncher_app as app
-
+    def show_site(self, store: str, url: str, home: bool) -> None:
         def start(future: Future) -> None:
-            profile = self.profile(store, True)
-            window = StoreWindow(self, profile, self.main)
-            window.setWindowTitle(name)
-            window.resize(1100, 800)
-
-            def download(item: QWebEngineDownloadRequest) -> None:
-                folder = Path.home() / "Downloads"
-                folder.mkdir(exist_ok=True)
-                item.setDownloadDirectory(str(folder))
-                path = folder / item.downloadFileName()
-                item.accept()
-                window.address.setText(f"Downloading {path.name}…")
-
-                def changed() -> None:
-                    if item.state() == QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
-                        program = path.suffix.lower() in (".exe", ".msi")
-                        if program and app.STOREFRONT_MAP[store]["kind"] == "client":
-                            app.set_client(app.STOREFRONT_MAP[store], path)
-                            text = f"{path.name} is ready. Close this window and click Set up."
-                        else:
-                            text = f"Saved {path.name} in Downloads."
-                        if shiboken6.isValid(window):
-                            window.address.setText(text)
-                    elif item.isFinished() and shiboken6.isValid(window):
-                        window.address.setText(f"{path.name} didn't download: {item.interruptReasonString()}")
-
-                item.stateChanged.connect(changed)
-
-            profile.downloadRequested.connect(download)
-            window.closed.connect(lambda: profile.downloadRequested.disconnect(download))
-            window.page.load(QUrl(url))
-            window.show()
+            if not self.main:
+                raise RuntimeError("This needs the app's own window.")
+            self.main.pane.open(store, self.profile(store), QUrl(url), home)
+            self.main.browse(True)
             future.set_result(None)
 
         self._ask(start, 30)
+
+    def hide_site(self) -> None:
+        def start(future: Future) -> None:
+            if self.main:
+                self.main.browse(False)
+            future.set_result(None)
+
+        self._ask(start, 30)
+
+    def download(self, store: str, item: QWebEngineDownloadRequest) -> None:
+        import dummylauncher_app as app
+
+        folder = Path.home() / "Downloads"
+        folder.mkdir(exist_ok=True)
+        item.setDownloadDirectory(str(folder))
+        path = folder / item.downloadFileName()
+        item.accept()
+
+        def say(text: str) -> None:
+            if self.main and not self.closing:
+                self.main.pane.say(text)
+
+        def changed() -> None:
+            if item.state() == QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
+                sf = app.STOREFRONT_MAP.get(store)
+                if sf and sf["kind"] == "client" and path.suffix.lower() in (".exe", ".msi"):
+                    app.set_client(sf, path)
+                    say(f"{path.name} is ready. Open Setup and click Set up app.")
+                else:
+                    say(f"Saved {path.name} in Downloads.")
+            elif item.isFinished():
+                say(f"{path.name} didn't download: {item.interruptReasonString()}")
+
+        item.stateChanged.connect(changed)
+        say(f"Downloading {path.name}…")
 
     def shut(self) -> None:
         """Close everything in the order Qt wants: pages before their profiles."""
@@ -392,15 +423,15 @@ class Windows(QObject, accounts.Browser):
             if shiboken6.isValid(window):
                 window.blockSignals(True)
                 shiboken6.delete(window)
+        if self.main:
+            self.main.pane.clear()
         for page in self.pages:
             if shiboken6.isValid(page):
                 shiboken6.delete(page)
         for profile in self.profiles.values():
             shiboken6.delete(profile)
-        cfg = core.load_config()
-        for store in [d.name for d in SESSIONS_DIR.iterdir()] if SESSIONS_DIR.is_dir() else []:
-            if store in accounts.ACCOUNTS and store in self.profiles and not core.is_signed_in(store, cfg):
-                shutil.rmtree(SESSIONS_DIR / store, ignore_errors=True)  # signed out
+        for store in self.forgotten:  # signed out, and not used since
+            shutil.rmtree(SESSIONS_DIR / store, ignore_errors=True)
 
 
 def make_app() -> QApplication:
@@ -438,7 +469,150 @@ def sign_in_once(work: Callable[[], None]) -> None:
         raise problem[0]
 
 
-class MainView(QWebEngineView):
+def line_icon(*lines: List[tuple], arc: bool = False) -> QIcon:
+    """A toolbar icon from lines on a 24 by 24 grid."""
+    pixmap = QPixmap(72, 72)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    path = QPainterPath()
+    if arc:
+        path.arcMoveTo(QRectF(5, 5, 14, 14), 40)
+        path.arcTo(QRectF(5, 5, 14, 14), 40, 290)
+    for line in lines:
+        path.moveTo(QPointF(*line[0]))
+        for point in line[1:]:
+            path.lineTo(QPointF(*point))
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(3, 3)
+    painter.setPen(QPen(QColor(239, 240, 241), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.drawPath(path)
+    painter.end()
+    return QIcon(pixmap)
+
+
+class StorePane(QWidget):
+    """A store's website with a small toolbar, shown beside the sidebar. One store at a time, to save memory."""
+
+    def __init__(self, windows: Windows, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.windows = windows
+        self.page: Optional[StorePage] = None
+        self.store, self.home = "", QUrl()
+        self.places: Dict[str, QUrl] = {}  # where each store was left
+        self.setStyleSheet(
+            "QToolButton { background: transparent; border: 0; border-radius: 4px; padding: 7px; } QToolButton:hover { background: rgb(49,54,59); } "
+            "QToolButton:disabled { background: transparent; } "
+            "#address { background: rgb(21,28,35); border: 1px solid rgb(59,64,69); border-radius: 4px; padding: 6px 12px; color: rgb(189,195,199); } "
+            "#note { background: rgb(52,108,146); padding: 8px 14px; } "
+            "QProgressBar { border: 0; background: rgb(59,64,69); } QProgressBar::chunk { background: rgb(86,159,204); }")
+        self.back = self.button("Back", line_icon([(14, 6), (8, 12), (14, 18)]), lambda: self.page and self.page.triggerAction(QWebEnginePage.WebAction.Back))
+        self.forward = self.button("Forward", line_icon([(10, 6), (16, 12), (10, 18)]), lambda: self.page and self.page.triggerAction(QWebEnginePage.WebAction.Forward))
+        reload = self.button("Reload", line_icon([(18, 4), (18, 8), (14, 8)], arc=True), lambda: self.page and self.page.triggerAction(QWebEnginePage.WebAction.Reload))
+        home = self.button("Store front page", line_icon([(4, 12), (12, 5), (20, 12)], [(7, 11), (7, 19), (17, 19), (17, 11)]), lambda: self.page and self.page.load(self.home))
+        self.address = QLabel(self)
+        self.address.setObjectName("address")
+        self.address.setTextFormat(Qt.TextFormat.PlainText)
+        self.address.setMinimumWidth(0)
+        outside = QPushButton("Open in web browser", self)
+        outside.setToolTip("If the store doesn't work here")
+        outside.clicked.connect(lambda: self.page and QDesktopServices.openUrl(self.page.url()))
+        bar = QHBoxLayout()
+        bar.setContentsMargins(8, 7, 8, 7)
+        bar.setSpacing(4)
+        for widget in (self.back, self.forward, reload, home):
+            bar.addWidget(widget)
+        bar.addWidget(self.address, 1)
+        bar.addWidget(outside)
+        self.progress = QProgressBar(self)
+        self.progress.setFixedHeight(2)
+        self.progress.setTextVisible(False)
+        self.note = QLabel(self)
+        self.note.setObjectName("note")
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
+        self.note.setWordWrap(True)
+        self.note.hide()
+        self.view = QWebEngineView(self)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addLayout(bar)
+        box.addWidget(self.progress)
+        box.addWidget(self.note)
+        box.addWidget(self.view, 1)
+
+    def button(self, name: str, icon: QIcon, action: Callable[[], Any]) -> QToolButton:
+        button = QToolButton(self)
+        button.setIcon(icon)
+        button.setToolTip(name)
+        button.setAccessibleName(name)
+        button.clicked.connect(action)
+        return button
+
+    def open(self, store: str, profile: QWebEngineProfile, url: QUrl, home: bool) -> None:
+        if store == self.store and self.page:
+            if not home or self.isVisible():  # clicking the open store again goes to its front page
+                self.page.load(url)
+        else:
+            self.clear()
+            self.store, self.page = store, StorePage(profile, self, self.windows, tabs_here=True)
+            self.view.setPage(self.page)
+            self.page.urlChanged.connect(self.moved)
+            self.page.loadStarted.connect(lambda: self.progress.setValue(5))
+            self.page.loadProgress.connect(lambda percent: self.progress.setValue(max(5, percent)))
+            self.page.loadFinished.connect(self.loaded)
+            self.page.load(self.places.get(store, url) if home else url)
+        if home:
+            self.home = url
+        self.page.setAudioMuted(False)
+
+    def moved(self, url: QUrl) -> None:
+        if url.scheme() == "https":
+            self.places[self.store] = url
+        self.address.setText(url.host())
+        self.address.setToolTip(url.toString())
+        self.update_arrows()
+
+    def loaded(self, _ok: bool) -> None:
+        self.progress.setValue(0)
+        self.update_arrows()
+
+    def update_arrows(self) -> None:
+        history = self.page.history()
+        self.back.setEnabled(history.canGoBack())
+        self.forward.setEnabled(history.canGoForward())
+
+    def say(self, text: str) -> None:
+        self.note.setText(text)
+        self.note.show()
+        QTimer.singleShot(12000, self, lambda: self.note.hide() if self.note.text() == text and not text.startswith("Downloading") else None)
+
+    def clear(self) -> None:
+        if self.page:
+            shiboken6.delete(self.page)
+        self.page, self.store = None, ""
+
+
+class MainWindow(QWidget):
+    """Our own page, and the store beside it when one is open."""
+
+    def __init__(self, windows: Windows) -> None:
+        super().__init__()
+        self.view = QWebEngineView(self)
+        self.pane = StorePane(windows, self)
+        self.pane.hide()
+        box = QHBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(self.view, 1)
+        box.addWidget(self.pane, 1)
+
+    def browse(self, on: bool) -> None:
+        self.view.setMinimumWidth(SIDEBAR if on else 0)
+        self.view.setMaximumWidth(SIDEBAR if on else 16777215)
+        self.pane.setVisible(on)
+        if not on and self.pane.page:
+            self.pane.page.setAudioMuted(True)  # the store stays as it was
+
     def closeEvent(self, event) -> None:
         if jobs.queue.active() and QMessageBox.question(
             self, "DummyLauncher", "A game is still installing. Close DummyLauncher and stop it?\n\nYou can continue it later."
@@ -487,7 +661,9 @@ def run(make_server: Callable) -> int:
 
     if not sandbox:
         os.environ["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
-    view = MainView()
+    accounts.browser = windows = Windows()
+    windows.main = window = MainWindow(windows)
+    view = window.view
     profile = QWebEngineProfile(view)  # keeps nothing on disk
     page = Page(profile, view)
     page.home = QUrl(f"http://127.0.0.1:{server.server_port}/")
@@ -496,21 +672,19 @@ def run(make_server: Callable) -> int:
     view.setPage(page)
     os.environ.pop("QTWEBENGINE_DISABLE_SANDBOX", None)  # games shouldn't inherit it
     view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-    view.setWindowTitle("DummyLauncher")
-    view.setMinimumSize(480, 400)
+    window.setWindowTitle("DummyLauncher")
+    window.setMinimumSize(640, 400)
 
     QLocalServer.removeServer(SOCKET)  # left over from a crash
-    accounts.browser = windows = Windows()
-    windows.main = view
     others = QLocalServer(app)
     others.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
 
     def come_to_front() -> None:
         others.nextPendingConnection().deleteLater()
-        view.setWindowState(view.windowState() & ~Qt.WindowState.WindowMinimized)
-        view.show()
-        view.raise_()
-        view.activateWindow()
+        window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     others.newConnection.connect(come_to_front)
     others.listen(SOCKET)
@@ -519,11 +693,11 @@ def run(make_server: Callable) -> int:
     serving.stopped.connect(app.quit)
     page.load(page.home)
     screen = app.primaryScreen().availableGeometry()
-    view.resize(1280, 800)
+    window.resize(1280, 800)
     if screen.width() <= 1280 or screen.height() <= 800:
-        view.showMaximized()  # such as the Steam Deck
+        window.showMaximized()  # such as the Steam Deck
     else:
-        view.show()
+        window.show()
     code = app.exec()
     server.shutdown()
     serving.thread.join(2)

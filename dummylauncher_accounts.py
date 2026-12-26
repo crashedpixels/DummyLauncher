@@ -36,7 +36,6 @@ class SignInPage:
     url: str
     done: str  # regular expression for the address reached after signing in
     result: str = ""  # JavaScript for the value to return once there; empty = the address itself
-    keep: bool = False  # keep the session on disk, for stores whose lists are read as web pages
     hint: str = ""
     paste: str = ""  # label for a box where the user can paste the value instead
     copied: str = ""  # sign in with the user's web browser instead; matches the text they copy from it
@@ -56,7 +55,11 @@ class Browser:
     def forget(self, store: str) -> None:
         raise NotImplementedError
 
-    def open_site(self, store: str, name: str, url: str) -> None:
+    def show_site(self, store: str, url: str, home: bool) -> None:
+        """Show the store's website beside the sidebar. home: its front page, so a store left elsewhere stays there."""
+        raise NotImplementedError
+
+    def hide_site(self) -> None:
         raise NotImplementedError
 
 
@@ -431,7 +434,7 @@ throw new Error('Humble did not give a download address');
 
 
 def humble_page(cfg: Dict) -> SignInPage:
-    return SignInPage("https://www.humblebundle.com/login?goto=%2Fhome%2Flibrary", r"^https://www\.humblebundle\.com/home/library", keep=True)
+    return SignInPage("https://www.humblebundle.com/login?goto=%2Fhome%2Flibrary", r"^https://www\.humblebundle\.com/home/library")
 
 
 def humble_games(cfg: Dict) -> List[Dict]:
@@ -531,7 +534,7 @@ EA_DETAILS = """query getOffers($offerIds: [String!]!) {
 def ea_page(cfg: Dict) -> SignInPage:
     return SignInPage(EA_AUTH + urllib.parse.urlencode({
         "client_id": "DX_DROP_JS_WEB_APP", "response_type": "token", "redirect_uri": "https://www.ea.com/static-pages/auth.html",
-    }), r"^https://www\.ea\.com/static-pages/auth\.html", keep=True)
+    }), r"^https://www\.ea\.com/static-pages/auth\.html")
 
 
 def ea_games(cfg: Dict) -> List[Dict]:
@@ -583,7 +586,7 @@ return { games: await get('games-and-subs'), classic: await get('classic-games')
 
 
 def battlenet_page(cfg: Dict) -> SignInPage:
-    return SignInPage(BNET_REFRESH, r"^https://account\.battle\.net(:443)?/(overview)?([?#].*)?$", keep=True)
+    return SignInPage(BNET_REFRESH, r"^https://account\.battle\.net(:443)?/(overview)?([?#].*)?$")
 
 
 def battlenet_games(cfg: Dict) -> List[Dict]:

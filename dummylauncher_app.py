@@ -586,10 +586,14 @@ def flush_steam_queue(stop: threading.Event) -> None:
                 core.warn(f"could not update Steam shortcuts: {exc}")
 
 
-def api_open_url(body: Dict) -> Dict:
-    sf = get_store(body)
-    url = sf["download_url"] if body.get("which") == "download" else sf["store_url"]
-    accounts.need_browser().open_site(sf["id"], sf["name"], url)
+def api_show_site(body: Dict) -> Dict:
+    """Show a store's website beside the sidebar, or go back to our own page if there's no id."""
+    window = accounts.need_browser()
+    if not text(body, "id"):
+        window.hide_site()
+        return {"ok": True}
+    sf, download = get_store(body), body.get("which") == "download"
+    window.show_site(sf["id"], sf["download_url" if download else "store_url"], not download)
     return {"ok": True}
 
 
@@ -676,7 +680,7 @@ POST_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
     "/api/games/scan-heroic": api_scan_heroic,
     "/api/steam/add-app": api_steam_add_app,
     "/api/art/fetch": api_fetch_art,
-    "/api/storefronts/open-url": api_open_url,
+    "/api/storefronts/show": api_show_site,
     "/api/storefronts/login": api_login,
     "/api/storefronts/logout": api_logout,
     "/api/storefronts/setup-client": api_setup_client,

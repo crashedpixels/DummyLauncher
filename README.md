@@ -4,7 +4,7 @@ A Linux launcher for Windows games from Epic, GOG, Amazon, itch.io and other sto
 
 ![Library](screenshots/1-library.png)
 
-![Stores](screenshots/2-stores.png)
+![Setup](screenshots/2-stores.png)
 
 The screenshots use sample games with placeholder art.
 
@@ -54,7 +54,9 @@ With [DummyPSC](https://github.com/crashedpixels/DummyPSC) open, each game can u
 While a game runs, however you started it, there is a small file for it in `~/.config/dummylauncher/running`. DummyDeck uses it to light up the game's pad, and to switch page or press a pad when the game starts and ends.
 
 ## Stores
-Sign in under **Stores**. The store's own page opens in a window, and DummyLauncher keeps only the code, token or session it gets back, never your password. Your games from every store then appear together in the **Library**.
+Choose **Stores** and a store in the sidebar to browse its website right there. If a store doesn't work inside DummyLauncher, click **Open in web browser**.
+
+Sign in under **Setup > Stores and Accounts**. The store's own page opens in a window, and DummyLauncher keeps only the code, token or session it gets back, never your password. Your games from every store then appear together in the **Library**.
 
 | Store | Shows your games | Installing and playing |
 |---|---|---|
@@ -63,7 +65,7 @@ Sign in under **Stores**. The store's own page opens in a window, and DummyLaunc
 | Ubisoft Connect, EA, Battle.net | Yes | In the store's own Windows app, which DummyLauncher sets up |
 | Rockstar, Riot, Paradox | No, they offer no way to list them | In the store's own Windows app |
 
-Epic's bot check is stricter than most, so its sign-in window uses a second browser engine, WebKitGTK, which is included. If Epic still refuses it, the window offers to sign in with your web browser instead.
+Epic's bot check is stricter than most, so its sign-in window uses a second browser engine, WebKitGTK, which is included. If Epic still refuses it, the window offers to sign in with your web browser instead. Because of that separate window, Epic's website under **Stores** has its own sign-in. The other stores share one.
 
 To delete a game, use **⋯ > Uninstall**. Its saves and settings are kept unless you tick the box. Games you added yourself can only be removed from the library; their files stay.
 

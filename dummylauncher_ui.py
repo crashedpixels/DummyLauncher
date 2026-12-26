@@ -28,14 +28,18 @@ APP_HTML = r"""<!DOCTYPE html>
   .muted { color: var(--muted); } .small { font-size: 13px; }
   code, pre { font-family: "Hack", ui-monospace, monospace; font-size: 12px; }
 
-  aside { width: 256px; flex: none; position: sticky; top: 0; height: 100vh; padding: 20px 12px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+  aside { width: 256px; flex: none; position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 20px 12px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
   .brand { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; padding: 0 12px 16px; }
   .brand::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: conic-gradient(#f2c21b 0 25%, #111214 0 50%, #f2c21b 0 75%, #111214 0); border: 2px solid #f2c21b; }
   nav { display: grid; gap: 2px; }
   nav button, .plain { width: 100%; text-align: left; border: 0; border-radius: 4px; padding: 9px 12px; background: none; color: var(--muted); cursor: pointer; }
   nav button:hover, .plain:hover { background: var(--raised); color: var(--text); }
   nav button[aria-current] { background: var(--selected); color: var(--text); font-weight: 600; }
-  .foot { margin-top: auto; }
+  .foot { margin-top: auto; padding-top: 12px; }
+  #store-nav { display: grid; gap: 1px; margin: 2px 0 6px; } #store-nav button { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 20px; }
+  .badge { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; background: var(--c); color: #fff; font-size: 11px; font-weight: 700; }
+  .dot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+  body.browsing main { display: none; }
 
   main { flex: 1; min-width: 0; max-width: 1280px; padding: 26px 30px 60px; }
   .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 22px; }
@@ -76,10 +80,8 @@ APP_HTML = r"""<!DOCTYPE html>
   .menu div { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 5; width: 200px; padding: 5px; background: var(--raised); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
   .menu .plain { color: var(--text); } .menu .plain:hover { background: var(--selected); }
 
-  .stores { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 16px; margin-bottom: 26px; }
-  .store { margin: 0; display: flex; flex-direction: column; gap: 10px; } .store .bar { margin-top: auto; padding-top: 4px; }
-  .store .btn { padding: 6px 10px; font-size: 13px; } .store .bar { gap: 6px; }
-  .store header { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+  .store { padding: 13px 16px; } .store .badge { width: 34px; height: 34px; border-radius: 7px; font-size: 15px; } .store .bar { flex: none; }
+  .store .name { display: flex; align-items: center; gap: 9px; } .store .menu div { bottom: auto; top: calc(100% + 6px); }
   .tag { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 3px; background: var(--raised); color: var(--muted); white-space: nowrap; }
   .tag.ok { background: rgba(126,166,75,.2); color: rgb(171,205,125); } .tag.warn { background: rgba(199,130,61,.2); color: rgb(232,174,115); }
 
@@ -99,10 +101,12 @@ APP_HTML = r"""<!DOCTYPE html>
   #files { height: 42vh; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; margin-top: 8px; }
   #files .plain { border-radius: 0; color: var(--text); padding: 7px 12px; } #files .exe { color: rgb(171,207,228); }
   #toast { position: fixed; right: 22px; bottom: 22px; max-width: 440px; padding: 12px 16px; background: var(--raised); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.5); z-index: 10; }
+  body.browsing #toast { left: 12px; right: 12px; bottom: 12px; }
   #toast.bad { border-left-color: var(--bad); }
   @media (max-width: 760px) {
-    body { display: block; } aside { width: auto; height: auto; position: static; } nav { display: flex; flex-wrap: wrap; } nav button { width: auto; }
-    .foot { display: flex; margin-top: 10px; } .form { grid-template-columns: 1fr; } main { padding: 20px 16px 60px; }
+    body:not(.browsing) { display: block; } body:not(.browsing) aside { width: auto; height: auto; position: static; }
+    body:not(.browsing) nav { display: flex; flex-wrap: wrap; } body:not(.browsing) nav button { width: auto; } body:not(.browsing) .foot { display: flex; margin-top: 10px; }
+    .store { flex-wrap: wrap; } .form { grid-template-columns: 1fr; } main { padding: 20px 16px 60px; }
   }
 </style>
 </head>
@@ -111,9 +115,9 @@ APP_HTML = r"""<!DOCTYPE html>
   <div class="brand">DummyLauncher</div>
   <nav>
     <button data-view="library" aria-current="page">Library</button>
-    <button data-view="stores">Stores</button>
-    <button data-view="add">Add a Game</button>
-    <button data-view="matcher">Game Matching</button>
+    <button data-view="stores" aria-expanded="false" aria-controls="store-nav">Stores</button>
+    <div id="store-nav" hidden></div>
+    <button data-view="setup">Setup</button>
     <button data-view="settings">Settings</button>
   </nav>
   <div class="foot">
@@ -141,13 +145,21 @@ APP_HTML = r"""<!DOCTYPE html>
     <div id="games"></div>
   </section>
 
-  <section id="view-stores" hidden>
-    <div class="head"><div><h1>Stores</h1><p>Sign in to a store, and its games appear in your library. You sign in on the store's own page; DummyLauncher never sees your password.</p></div></div>
+  <div id="setup-head" hidden>
+    <h1 style="margin-bottom:14px">Setup</h1>
+    <div class="tabs">
+      <button data-view="accounts">Stores and Accounts</button>
+      <button data-view="add">Add a Game</button>
+      <button data-view="matcher">Game Matching</button>
+    </div>
+  </div>
+  <section id="view-accounts" hidden>
+    <p class="muted" style="margin-bottom:20px">Sign in to a store, and its games appear in your library. You sign in on the store's own page; DummyLauncher never sees your password.</p>
     <div id="stores"></div>
   </section>
 
   <section id="view-add" hidden>
-    <div class="head"><div><h1>Add a Game</h1><p>For Windows games already on this computer. Known fixes are found from the title.</p></div></div>
+    <p class="muted" style="margin-bottom:20px">For Windows games already on this computer. Known fixes are found from the title.</p>
     <div class="panel form">
       <label class="field">Game title<input id="add-title" placeholder="Borderlands 2"></label>
       <label class="field">Where it's from<select id="add-store"></select></label>
@@ -181,7 +193,7 @@ APP_HTML = r"""<!DOCTYPE html>
   </section>
 
   <section id="view-matcher" hidden>
-    <div class="head"><div><h1>Game Matching</h1><p>Fixes are chosen by matching a game's title to Steam. If a game gets the wrong match, choose the right one here, then add the game again.</p></div></div>
+    <p class="muted" style="margin-bottom:20px">Fixes are chosen by matching a game's title to Steam. If a game gets the wrong match, choose the right one here, then add the game again.</p>
     <div class="bar" style="margin-bottom:16px">
       <input id="match-title" type="search" placeholder="Game title" aria-label="Game title" style="flex:2; min-width:200px">
       <select id="match-store" aria-label="Store" style="flex:1; min-width:150px"></select>
@@ -258,7 +270,7 @@ APP_HTML = r"""<!DOCTYPE html>
 const TOKEN = '__TOKEN__';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const S = { games: [], stores: [], protons: [], doctor: {}, config: {}, owned: [], updated: {}, jobs: [], problems: {}, syncing: new Set(), signing: new Set(), store: '', view: 'library', stopped: false };
+const S = { games: [], stores: [], protons: [], doctor: {}, config: {}, owned: [], updated: {}, jobs: [], problems: {}, syncing: new Set(), signing: new Set(), store: '', view: 'library', tab: 'accounts', site: '', stopped: false };
 const ID_HELP = { egs: '(Epic\'s app name)', gog: '(the number on gogdb.org)', amazon: '(Amazon\'s product ID)', itchio: '(itch.io\'s game number)', zoomplatform: '(ZOOM\'s game number)' };
 const TOOL_USE = { 'umu-run': 'Runs games with their fixes', legendary: 'Epic Games', gogdl: 'GOG', nile: 'Amazon Games' };
 
@@ -283,13 +295,50 @@ async function api(url, body) {
   return data;
 }
 
-function show(view) {
+const SETUP = ['accounts', 'add', 'matcher'];
+let siteQueue = Promise.resolve();
+const site = (id, which) => siteQueue = siteQueue.catch(() => {}).then(() => api('/api/storefronts/show', { id, which }));  // in the order clicked
+
+async function show(view) {
+  if (view === 'stores') return openStore(S.site || (S.stores.find(s => s.authenticated) || S.stores[0]).id);
+  if (view === 'setup') view = S.tab;
+  if (SETUP.includes(view)) S.tab = view;
+  const leaving = S.view === 'stores';
   S.view = view;
   document.querySelectorAll('main > section').forEach(s => { s.hidden = s.id !== 'view-' + view; });
-  document.querySelectorAll('nav button').forEach(b => {
-    if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
-  });
+  $('setup-head').hidden = !SETUP.includes(view);
+  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === view));
+  markNav();
   scrollTo(0, 0);
+  if (leaving) await site('');
+  if (S.view !== 'stores') document.body.classList.remove('browsing');
+}
+
+// The store's website is shown by the window, beside the sidebar.
+async function openStore(id, which = 'store') {
+  const before = S.view === 'stores' ? 'library' : S.view;
+  S.view = 'stores'; S.site = id;
+  document.body.classList.add('browsing');
+  markNav();
+  try { await site(id, which); } catch (e) { await show(before); throw e; }
+}
+
+function markNav() {
+  const top = SETUP.includes(S.view) ? 'setup' : S.view;
+  document.querySelectorAll('nav > button').forEach(b => {
+    if (b.dataset.view === top && top !== 'stores') b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  $('store-nav').hidden = S.view !== 'stores';
+  document.querySelector('nav > [data-view=stores]').setAttribute('aria-expanded', S.view === 'stores');
+  $('store-nav').querySelectorAll('button').forEach(b => { if (b.dataset.id === S.site) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+}
+
+const COLORS = { egs: '#4a4d55', gog: '#7b3fb5', amazon: '#c96f12', itchio: '#d6404a', ubisoft: '#2463c9', ea: '#c8372d', battlenet: '#1379c2', rockstar: '#b9820a', riot: '#bf2f3a', paradox: '#3f6b7d', zoomplatform: '#1d8a68', humble: '#a83a55' };
+const badge = s => `<span class="badge" style="--c:${COLORS[s.id] || '#4a4d55'}" aria-hidden="true">${esc(s.short[0].toUpperCase())}</span>`;
+function drawStoreNav() {
+  const html = S.stores.map(s => `<button data-act="openStore" data-id="${esc(s.id)}">${badge(s)}${esc(s.short)}${s.authenticated ? '<span class="dot" role="img" aria-label="Signed in" title="Signed in"></span>' : ''}</button>`).join('');
+  if (html !== drawStoreNav.last) $('store-nav').innerHTML = drawStoreNav.last = html;
+  markNav();
 }
 
 const store = id => S.stores.find(s => s.id === id);
@@ -349,7 +398,7 @@ function renderGames() {
     : S.syncing.size ? '<h2>Getting your games…</h2><p>This can take a few minutes the first time.</p>'
     : S.stores.some(s => s.authenticated) ? '<h2>No games found</h2><p>None of your accounts has Windows games. If you just bought one, click Refresh games.</p>'
     : `<h2>Sign in to see your games</h2><p>Your games from every store you sign in to appear here together. You can also add games that are already on this computer.</p>
-       <button class="btn primary" data-view="stores">Sign in to a store</button> <button class="btn" data-view="add">Add a game</button>`;
+       <button class="btn primary" data-view="accounts">Sign in to a store</button> <button class="btn" data-view="add">Add a game</button>`;
   if (html !== renderGames.last) $('games').innerHTML = renderGames.last = html;  // redrawing closes menus
 }
 
@@ -370,31 +419,31 @@ function renderJobs() {
     </div>`).join('') + (S.jobs.length && !S.jobs.some(busy) ? '<div class="row"><button class="btn" data-act="clearJobs">Clear</button></div>' : '');
 }
 
-function storeCard(s) {
-  const act = (name, label, extra = '') => `<button class="btn ${extra}" data-act="${name}" data-id="${esc(s.id)}">${label}</button>`;
-  const client = s.client_ready ? act('runClient', 'Open app')
-    : (s.client_exe || s.installer_url ? act('setupClient', 'Set up', s.can_sign_in ? '' : 'primary') : act('download', 'Get installer', 'primary')) + act('chooseClient', 'Choose installer');
+function storeRow(s) {
+  const act = (name, label, extra = 'btn') => `<button class="${extra}" data-act="${name}" data-id="${esc(s.id)}">${label}</button>`;
   const games = S.owned.filter(g => g.store === s.id).length + S.games.filter(g => g.store === s.id).length;
-  let tag = '', buttons = '', extra = '';
-  if (s.can_sign_in) {
-    tag = s.authenticated ? '<span class="tag ok">Signed in</span>' : '<span class="tag">Not signed in</span>';
-    buttons = s.authenticated ? act('seeGames', games ? `See ${games} game${games === 1 ? '' : 's'}` : 'See games', 'primary') + act('login', 'Sign in again') + act('logout', 'Sign out')
-      : S.signing.has(s.id) ? '<button class="btn primary" disabled>Signing in…</button>' : act('login', 'Sign in', 'primary');
-  }
-  if (s.supports_client && s.kind === 'client' && s.can_sign_in)
-    extra = `<div class="small muted">${esc(s.short)} app: ${s.client_ready ? 'installed' : 'not set up yet'}</div><div class="bar" style="margin:0">${client}</div>`;
-  else if (s.supports_client && s.kind === 'client') { tag = s.client_ready ? '<span class="tag ok">Installed</span>' : '<span class="tag">Not installed</span>'; buttons = client; }
-  else if (s.supports_client) extra = `<details class="more small"${s.client_exe ? ' open' : ''}><summary>Use the Windows app instead</summary><div class="bar">${client}</div></details>`;
-  return `<div class="panel store"><header>${esc(s.name)}${tag}</header><p class="muted">${esc(s.notes)}</p>
-    <div class="bar">${buttons}${act('website', 'Website')}</div>${extra}</div>`;
+  const app = s.client_ready ? ['runClient', 'Open app'] : s.client_exe || s.installer_url ? ['setupClient', 'Set up app'] : ['download', 'Get installer'];
+  const tag = (on, yes, no) => `<span class="tag ${on ? 'ok' : ''}">${on ? yes : no}</span>`;
+  const signedOut = s.can_sign_in && !s.authenticated, needsApp = s.supports_client && s.kind === 'client';
+  const tags = (s.can_sign_in ? tag(s.authenticated, 'Signed in', 'Not signed in') : '') + (needsApp ? tag(s.client_ready, 'App ready', 'App not set up') : '');
+  const main = (needsApp ? act(...app, s.can_sign_in || s.client_ready ? 'btn' : 'btn primary') : '')
+    + (signedOut ? S.signing.has(s.id) ? '<button class="btn primary" disabled>Signing in…</button>' : act('login', 'Sign in', 'btn primary')
+      : s.can_sign_in ? act('seeGames', games ? `See ${games} game${games === 1 ? '' : 's'}` : 'See games') : '');
+  const more = act('openStore', 'Visit store', 'plain') + (s.supports_client && !needsApp ? act(app[0], `Windows app: ${app[1].replace(' app', '').toLowerCase()}`, 'plain') : '')
+    + (s.supports_client && !s.client_ready ? act('chooseClient', 'Choose app installer', 'plain') : '')
+    + (s.authenticated ? act('login', 'Sign in again', 'plain') + act('logout', 'Sign out', 'plain') : '');
+  return `<div class="row store">${badge(s)}<div class="grow"><div class="name">${esc(s.name)}${tags}</div><div class="muted small">${esc(s.notes)}</div></div>
+    <div class="bar">${main}<details class="menu"><summary class="btn" aria-label="More options for ${esc(s.name)}">⋯</summary><div>${more}</div></details></div></div>`;
 }
 
 function renderStores() {
-  const group = (title, list) => `<h2>${title}</h2><div class="stores">${list.map(storeCard).join('')}</div>`;
-  $('stores').innerHTML =
+  const group = (title, list) => `<h2>${title}</h2><div class="panel list">${list.map(storeRow).join('')}</div>`;
+  drawStoreNav();
+  const html =
     group('Install and play right here', S.stores.filter(s => s.kind === 'direct')) +
     group('Play through their own app', S.stores.filter(s => s.kind === 'client' && s.can_sign_in)) +
     group('Only inside their own app', S.stores.filter(s => s.kind === 'client' && !s.can_sign_in));
+  if (html !== renderStores.last) $('stores').innerHTML = renderStores.last = html;  // redrawing closes menus
 }
 
 function renderForms() {
@@ -560,6 +609,7 @@ const ACTIONS = {
   addAppToSteam: async () => toast((await api('/api/steam/add-app', {})).message),
   quit: async () => {
     if (S.jobs.some(j => j.state === 'waiting' || j.state === 'running')) {
+      await show('library');
       const box = $('quit-dialog');
       box.returnValue = '';
       box.showModal();
@@ -590,8 +640,8 @@ const ACTIONS = {
   },
   logout: async d => { const r = await api('/api/storefronts/logout', { id: d.id }); delete S.problems[d.id]; renderNotices(); await loadStores(); await loadGames(); toast(r.message); },
   setupClient: async d => { await api('/api/storefronts/setup-client', { id: d.id }); show('library'); await pollJobs(); },
-  website: d => api('/api/storefronts/open-url', { id: d.id, which: 'store' }),
-  download: d => api('/api/storefronts/open-url', { id: d.id, which: 'download' }),
+  openStore: d => openStore(d.id),
+  download: d => openStore(d.id, 'download'),
   runClient: async d => {
     const r = await api('/api/storefronts/launch-client', { id: d.id, game_id: d.game || '' });
     if (r.job) { show('library'); toast(`Setting up the ${store(d.id).short} app first. Open the game again when it's done.`); await pollJobs(); } else toast(r.message);
@@ -654,7 +704,7 @@ async function run(action, button) {
 document.addEventListener('click', e => {
   const button = e.target.closest('button'), menu = e.target.closest('.menu');
   document.querySelectorAll('.menu[open]').forEach(m => { if (m !== menu || button) m.open = false; });
-  if (button?.dataset.view) show(button.dataset.view);
+  if (button?.dataset.view) run(() => show(button.dataset.view));
   else if (button?.dataset.act) run(() => ACTIONS[button.dataset.act](button.dataset), button);
 });
 document.addEventListener('keydown', e => {
