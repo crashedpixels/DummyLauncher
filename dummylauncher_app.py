@@ -322,6 +322,14 @@ def get_store(body: Dict) -> Dict:
     return sf
 
 
+def last_played(key: str) -> float:
+    """Each launch writes the game's log anew. 0: never."""
+    try:
+        return log_path(key).stat().st_mtime
+    except OSError:
+        return 0
+
+
 def api_games(body: Dict) -> Dict:
     """Installed games, and the rest of what the user owns on the stores they're signed in to."""
     cfg = core.load_config()
@@ -336,7 +344,7 @@ def api_games(body: Dict) -> Dict:
         updated[store] = saved["updated"]
         owned += [{"store": store, "id": g["id"], "title": g["title"], "image": g["image"], "key": core.game_key(store, g["id"])}
                   for g in saved["games"] if core.game_key(store, g["id"]) not in library]
-    return {"games": [{**asdict(g), "can_uninstall": uninstall.game_folder(g, cfg) is not None} for g in library.values()], "owned": owned, "updated": updated}
+    return {"games": [{**asdict(g), "can_uninstall": uninstall.game_folder(g, cfg) is not None, "played": last_played(g.key)} for g in library.values()], "owned": owned, "updated": updated}
 
 
 def api_storefronts(body: Dict) -> Dict:

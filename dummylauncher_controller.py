@@ -75,7 +75,7 @@ def settings_for(entry: core.GameEntry) -> Iterator[None]:
                 core.save_json(RESTORE_PATH, saved)
                 _psctrl("/api/config", change)
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        core.warn(f"controller settings not used, is DummyPSC open? ({exc})")
+        core.warn(f"controller settings not used, is DummyController open? ({exc})")
     try:
         yield
     finally:

@@ -45,8 +45,8 @@ python3 dummylauncher.py launch none:Portal -- -windowed     # game arguments go
 python3 dummylauncher.py override none MyGame umu-starcitizen
 ```
 
-## DummyPSC
-With [DummyPSC](https://github.com/crashedpixels/DummyPSC) open, each game can use its own controller settings: choose **⋯ → Controller settings** on the game to show it a PlayStation or Xbox controller, or to set a lightbar color. They're set before the game starts and put back when it ends, unless you changed them yourself meanwhile. DummyPSC must use its normal port, 8741.
+## DummyController
+With [DummyController](https://github.com/crashedpixels/DummyPSC) open, each game can use its own controller settings: choose **⋯ → Controller settings** on the game to show it a PlayStation or Xbox controller, or to set a lightbar color. They're set before the game starts and put back when it ends, unless you changed them yourself meanwhile. DummyPSC must use its normal port, 8741.
 
 ## DummyDeck
 [DummyDeck](https://github.com/crashedpixels/DummyDeck) can start your games from a pad on your phone. Open DummyLauncher once, then turn on **DummyLauncher** in DummyDeck's Integrations. DummyDeck reads `library.json` and `cli.json` (how to run the command line) in `~/.config/dummylauncher`. If you move DummyLauncher, open it once more to update `cli.json`.
@@ -54,7 +54,7 @@ With [DummyPSC](https://github.com/crashedpixels/DummyPSC) open, each game can u
 While a game runs, however you started it, there is a small file for it in `~/.config/dummylauncher/running`. DummyDeck uses it to light up the game's pad, and to switch page or press a pad when the game starts and ends.
 
 ## Stores
-Choose **Stores** and a store in the sidebar to browse its website right there. If a store doesn't work inside DummyLauncher, click **Open in web browser**.
+Choose a store in the sidebar to browse its website right there. If a store doesn't work inside DummyLauncher, click **Open in web browser**.
 
 Sign in under **Setup > Stores and Accounts**. The store's own page opens in a window, and DummyLauncher keeps only the code, token or session it gets back, never your password. Your games from every store then appear together in the **Library**.
 

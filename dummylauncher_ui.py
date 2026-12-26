@@ -1,7 +1,8 @@
 """
 dummylauncher_ui - The web page shown by dummylauncher_app.
 
-Colours come from Valve's "Vapor" theme for SteamOS desktop mode (Vapor.colors).
+Colours come from Valve's "Vapor" theme for SteamOS desktop mode (Vapor.colors), with the crash logo's gold where
+Vapor is blue.
 """
 
 APP_HTML = r"""<!DOCTYPE html>
@@ -15,8 +16,8 @@ APP_HTML = r"""<!DOCTYPE html>
   :root {
     --bg: rgb(21,28,35); --bg-alt: rgb(26,33,42); --panel: rgb(36,39,44); --raised: rgb(49,54,59); --border: rgb(59,64,69);
     --text: rgb(239,240,241); --muted: rgb(189,195,199);
-    --accent: rgb(86,159,204); --accent-hover: rgb(61,174,233); --on-accent: rgb(31,31,38); --focus: rgb(85,161,205); --selected: rgb(52,108,146);
-    --ok: rgb(126,166,75); --warn: rgb(199,130,61); --bad: rgb(218,68,83);
+    --faint: rgb(152,161,169); --accent: rgb(242,194,27); --accent-hover: rgb(255,210,58); --on-accent: rgb(31,31,38); --focus: rgb(242,194,27); --selected: rgba(242,194,27,.15);
+    --ok: rgb(143,187,87); --warn: rgb(217,149,79); --bad: rgb(236,95,108);
     color-scheme: dark; accent-color: var(--accent);
   }
   * { box-sizing: border-box; }
@@ -28,15 +29,18 @@ APP_HTML = r"""<!DOCTYPE html>
   .muted { color: var(--muted); } .small { font-size: 13px; }
   code, pre { font-family: "Hack", ui-monospace, monospace; font-size: 12px; }
 
-  aside { width: 256px; flex: none; position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 20px 12px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+  aside { width: 256px; flex: none; position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 20px 12px; background: var(--bg-alt); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
   .brand { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; padding: 0 12px 16px; }
   .brand::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: conic-gradient(#f2c21b 0 25%, #111214 0 50%, #f2c21b 0 75%, #111214 0); border: 2px solid #f2c21b; }
   nav { display: grid; gap: 2px; }
   nav button, .plain { width: 100%; text-align: left; border: 0; border-radius: 4px; padding: 9px 12px; background: none; color: var(--muted); cursor: pointer; }
   nav button:hover, .plain:hover { background: var(--raised); color: var(--text); }
-  nav button[aria-current] { background: var(--selected); color: var(--text); font-weight: 600; }
-  .foot { margin-top: auto; padding-top: 12px; }
-  #store-nav { display: grid; gap: 1px; margin: 2px 0 6px; } #store-nav button { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 20px; }
+  nav button { display: flex; align-items: center; gap: 11px; } nav svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+  nav button[aria-current] { background: var(--selected); color: var(--text); font-weight: 600; box-shadow: inset 3px 0 var(--accent); } nav [aria-current] svg { color: var(--accent); }
+  .count { margin-left: auto; font-size: 12.5px; font-weight: 600; color: var(--faint); } nav h2 { font-size: 12.5px; font-weight: 600; color: var(--faint); margin: 14px 12px 4px; }
+  .foot { margin-top: auto; padding-top: 12px; } .foot .plain { font-size: 13px; padding: 7px 12px; }
+  #now { width: 100%; border-top: 1px solid var(--border); padding: 12px 12px 14px; margin-bottom: 4px; font-size: 13px; color: var(--muted); } #now div { display: flex; gap: 8px; justify-content: space-between; } #now .name { font-weight: 400; } #now progress { margin-top: 8px; }
+  #store-nav { display: grid; gap: 1px; margin: 2px 0 6px; } #store-nav button { display: flex; align-items: center; gap: 10px; padding: 6px 12px; }
   .badge { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; background: var(--c); color: #fff; font-size: 11px; font-weight: 700; }
   .dot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
   body.browsing main { display: none; }
@@ -47,7 +51,7 @@ APP_HTML = r"""<!DOCTYPE html>
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 20px; margin-bottom: 18px; }
   .btn { display: inline-block; border: 1px solid var(--border); border-radius: 4px; background: var(--raised); padding: 7px 14px; cursor: pointer; white-space: nowrap; }
-  .btn:hover { border-color: var(--focus); }
+  .btn:hover { border-color: var(--faint); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
   .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
   .btn.danger { background: rgb(176,48,62); border-color: rgb(176,48,62); }
@@ -62,26 +66,29 @@ APP_HTML = r"""<!DOCTYPE html>
   .check { display: flex; gap: 9px; align-items: center; }
   details.more > summary { cursor: pointer; color: var(--muted); } details.more[open] > summary { margin-bottom: 14px; }
 
-  .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 20px 18px; }
-  .cover { aspect-ratio: 2/3; border-radius: 6px 6px 0 0; overflow: hidden; background: var(--bg-alt); display: grid; place-items: center; font-size: 34px; font-weight: 700; color: var(--muted); }
+  .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 18px; }
+  .cover { flex: 1; min-height: 0; border-radius: 5px 5px 0 0; overflow: hidden; background: var(--bg-alt); display: grid; place-items: center; font-size: 34px; font-weight: 700; color: var(--muted); }
   .cover img { width: 100%; height: 100%; object-fit: cover; }
-  .game { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
-  .game:hover { border-color: var(--focus); }
+  .game { display: flex; flex-direction: column; aspect-ratio: 200/358; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
+  .game:hover, .game:focus-within { border-color: var(--accent); }
+  .from { display: flex; align-items: center; gap: 7px; } .from i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
   .game-info { padding: 11px 12px 12px; }
   .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .game .bar { margin-top: 10px; flex-wrap: nowrap; } .game .primary { flex: 1; }
-  .game { content-visibility: auto; contain-intrinsic-size: auto 390px; } .game:has(.menu[open]) { content-visibility: visible; }
+  /* The buttons show on the game you point at, or get to with the keyboard; always on a touch screen */
+  @media (hover: hover) { .game:not(:hover, :focus-within, :has(.menu[open], :disabled)) .bar { height: 0; margin: 0; overflow: hidden; opacity: 0; } }
+  .game { content-visibility: auto; contain-intrinsic-size: auto 400px; } .game:has(.menu[open]) { content-visibility: visible; }
   .game.owned .cover img { filter: saturate(.55) brightness(.75); } .game.owned:hover .cover img { filter: none; }
-  .filters { margin-bottom: 18px; } .filters input { flex: 1; min-width: 200px; } .filters select { width: auto; }
-  .chip { border: 1px solid var(--border); border-radius: 16px; background: none; padding: 5px 13px; color: var(--muted); cursor: pointer; }
-  .chip:hover { color: var(--text); border-color: var(--focus); } .chip[aria-pressed=true] { background: var(--selected); border-color: var(--selected); color: var(--text); }
-  progress { width: 100%; height: 6px; display: block; margin-top: 6px; } .notice { border-left: 4px solid var(--warn); padding: 12px 16px; }
+  .filters { margin-bottom: 18px; } .head .find { flex: 1; justify-content: flex-end; } .find input { flex: 0 1 280px; min-width: 160px; } .find select { width: auto; } #tabs { margin-bottom: 14px; } .head .menu summary { height: 38px; line-height: 22px; }
+  .chip { border: 1px solid var(--border); border-radius: 4px; background: none; padding: 5px 12px; color: var(--muted); cursor: pointer; }
+  .chip:hover { color: var(--text); border-color: var(--faint); } .chip[aria-pressed=true] { background: var(--selected); border-color: var(--accent); color: var(--text); }
+  progress { appearance: none; width: 100%; height: 5px; display: block; margin-top: 6px; border: 0; border-radius: 3px; overflow: hidden; background: var(--border); } progress::-webkit-progress-bar { background: var(--border); } progress::-webkit-progress-value { background: var(--accent); } .notice { border-left: 4px solid var(--warn); padding: 12px 16px; }
   .menu { position: relative; } .menu summary { list-style: none; } .menu summary::-webkit-details-marker { display: none; }
   .menu div { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 5; width: 200px; padding: 5px; background: var(--raised); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
-  .menu .plain { color: var(--text); } .menu .plain:hover { background: var(--selected); }
+  .menu .plain { color: var(--text); } .menu .plain:hover { background: var(--border); }
 
   .store { padding: 13px 16px; } .store .badge { width: 34px; height: 34px; border-radius: 7px; font-size: 15px; } .store .bar { flex: none; }
-  .store .name { display: flex; align-items: center; gap: 9px; } .store .menu div { bottom: auto; top: calc(100% + 6px); }
+  .store .name { display: flex; align-items: center; gap: 9px; } .store .menu div, .head .menu div { bottom: auto; top: calc(100% + 6px); }
   .tag { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 3px; background: var(--raised); color: var(--muted); white-space: nowrap; }
   .tag.ok { background: rgba(126,166,75,.2); color: rgb(171,205,125); } .tag.warn { background: rgba(199,130,61,.2); color: rgb(232,174,115); }
 
@@ -94,19 +101,19 @@ APP_HTML = r"""<!DOCTYPE html>
   .list { padding: 0; } .empty { padding: 44px 20px; text-align: center; } .empty p { max-width: 520px; margin: 0 auto 16px; color: var(--muted); }
   table { width: 100%; border-collapse: collapse; } td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 
-  dialog { width: min(720px, 94vw); max-height: 86vh; padding: 20px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
+  dialog { width: min(720px, 94vw); max-height: 86vh; padding: 20px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
   dialog::backdrop { background: rgba(0,0,0,.6); }
   dialog .bar { margin-top: 16px; justify-content: flex-end; } dialog .places { margin: 0 0 10px; justify-content: flex-start; }
   dialog pre { max-height: 55vh; overflow: auto; padding: 12px; margin: 0; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; }
   #files { height: 42vh; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; margin-top: 8px; }
-  #files .plain { border-radius: 0; color: var(--text); padding: 7px 12px; } #files .exe { color: rgb(171,207,228); }
+  #files .plain { border-radius: 0; color: var(--text); padding: 7px 12px; } #files .exe { color: rgb(255,220,110); }
   #toast { position: fixed; right: 22px; bottom: 22px; max-width: 440px; padding: 12px 16px; background: var(--raised); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.5); z-index: 10; }
   body.browsing #toast { left: 12px; right: 12px; bottom: 12px; }
   #toast.bad { border-left-color: var(--bad); }
   @media (max-width: 760px) {
     body:not(.browsing) { display: block; } body:not(.browsing) aside { width: auto; height: auto; position: static; }
     body:not(.browsing) nav { display: flex; flex-wrap: wrap; } body:not(.browsing) nav button { width: auto; } body:not(.browsing) .foot { display: flex; margin-top: 10px; }
-    .store { flex-wrap: wrap; } .form { grid-template-columns: 1fr; } main { padding: 20px 16px 60px; }
+    .store { flex-wrap: wrap; } nav h2 { display: none; } .form { grid-template-columns: 1fr; } main { padding: 20px 16px 60px; }
   }
 </style>
 </head>
@@ -114,13 +121,14 @@ APP_HTML = r"""<!DOCTYPE html>
 <aside>
   <div class="brand">DummyLauncher</div>
   <nav>
-    <button data-view="library" aria-current="page">Library</button>
-    <button data-view="stores" aria-expanded="false" aria-controls="store-nav">Stores</button>
-    <div id="store-nav" hidden></div>
-    <button data-view="setup">Setup</button>
-    <button data-view="settings">Settings</button>
+    <button data-view="library" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16.500 5l3.500-.800L22 19l-3.500.800z"/></svg>Library<span class="count" id="nav-count"></span></button>
+    <h2 id="stores-head">Stores</h2>
+    <div id="store-nav" role="group" aria-labelledby="stores-head"></div>
+    <button data-view="setup" style="margin-top:12px"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5a2 2 0 1 0 0 4a2 2 0 1 0 0-4M9 15a2 2 0 1 0 0 4a2 2 0 1 0 0-4"/></svg>Setup</button>
+    <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M18.400 5.600l-2.100 2.100M7.700 16.300l-2.100 2.100"/></svg>Settings</button>
   </nav>
   <div class="foot">
+    <div id="now" hidden></div>
     <button class="plain" data-act="addAppToSteam">Add DummyLauncher to Steam</button>
     <button class="plain" data-act="quit">Quit DummyLauncher</button>
   </div>
@@ -129,18 +137,21 @@ APP_HTML = r"""<!DOCTYPE html>
   <section id="view-library">
     <div class="head">
       <div><h1>Library</h1><p id="library-count"></p></div>
-      <div class="bar">
-        <button class="btn" data-act="importHeroic">Import from Heroic</button>
-        <button class="btn" data-act="getAllArt">Get missing art</button>
-        <button class="btn" id="refresh-all" data-act="refreshAll">Refresh games</button>
+      <div class="bar find">
+        <input id="search" type="search" placeholder="Search your games" aria-label="Search your games">
+        <select id="sort" aria-label="Sort by"><option value="title">By name</option><option value="played">Recently played</option></select>
+        <details class="menu" id="library-menu"><summary class="btn" aria-label="More for your library">⋯</summary><div>
+          <button class="plain" id="refresh-all" data-act="refreshAll">Refresh games</button>
+          <button class="plain" data-act="getAllArt">Get missing art</button>
+          <button class="plain" data-act="importHeroic">Import from Heroic</button>
+        </div></details>
       </div>
     </div>
     <div class="panel list" id="jobs" hidden></div>
     <div id="notices"></div>
-    <div class="bar filters" id="filters">
-      <div class="bar" id="store-chips"></div>
-      <input id="search" type="search" placeholder="Search your games" aria-label="Search your games">
-      <select id="show" aria-label="Show"><option value="all">All games</option><option value="installed">Installed</option><option value="owned">Not installed</option></select>
+    <div id="filters">
+      <div class="tabs" id="tabs"></div>
+      <div class="bar filters" id="store-chips"></div>
     </div>
     <div id="games"></div>
   </section>
@@ -231,7 +242,7 @@ APP_HTML = r"""<!DOCTYPE html>
 </dialog>
 <dialog id="controller-dialog">
   <h2 id="controller-title"></h2>
-  <p>Used while the game runs, then put back. Needs DummyPSC open on this computer.</p>
+  <p>Used while the game runs, then put back. Needs DummyController open on this computer.</p>
   <label class="field">The game sees<select id="controller-mode"><option value="">No change</option><option value="sony">A PlayStation controller</option><option value="xbox">An Xbox controller</option></select></label>
   <label class="check"><input type="checkbox" id="controller-lit"> Set the lightbar color</label>
   <input type="color" id="controller-color" aria-label="Lightbar color">
@@ -270,7 +281,7 @@ APP_HTML = r"""<!DOCTYPE html>
 const TOKEN = '__TOKEN__';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const S = { games: [], stores: [], protons: [], doctor: {}, config: {}, owned: [], updated: {}, jobs: [], problems: {}, syncing: new Set(), signing: new Set(), store: '', view: 'library', tab: 'accounts', site: '', stopped: false };
+const S = { games: [], stores: [], protons: [], doctor: {}, config: {}, owned: [], updated: {}, jobs: [], problems: {}, syncing: new Set(), signing: new Set(), store: '', show: 'all', view: 'library', tab: 'accounts', site: '', stopped: false };
 const ID_HELP = { egs: '(Epic\'s app name)', gog: '(the number on gogdb.org)', amazon: '(Amazon\'s product ID)', itchio: '(itch.io\'s game number)', zoomplatform: '(ZOOM\'s game number)' };
 const TOOL_USE = { 'umu-run': 'Runs games with their fixes', legendary: 'Epic Games', gogdl: 'GOG', nile: 'Amazon Games' };
 
@@ -300,14 +311,13 @@ let siteQueue = Promise.resolve();
 const site = (id, which) => siteQueue = siteQueue.catch(() => {}).then(() => api('/api/storefronts/show', { id, which }));  // in the order clicked
 
 async function show(view) {
-  if (view === 'stores') return openStore(S.site || (S.stores.find(s => s.authenticated) || S.stores[0]).id);
   if (view === 'setup') view = S.tab;
   if (SETUP.includes(view)) S.tab = view;
   const leaving = S.view === 'stores';
   S.view = view;
   document.querySelectorAll('main > section').forEach(s => { s.hidden = s.id !== 'view-' + view; });
   $('setup-head').hidden = !SETUP.includes(view);
-  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === view));
+  document.querySelectorAll('#setup-head .tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === view));
   markNav();
   scrollTo(0, 0);
   if (leaving) await site('');
@@ -326,11 +336,9 @@ async function openStore(id, which = 'store') {
 function markNav() {
   const top = SETUP.includes(S.view) ? 'setup' : S.view;
   document.querySelectorAll('nav > button').forEach(b => {
-    if (b.dataset.view === top && top !== 'stores') b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    if (b.dataset.view === top) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
-  $('store-nav').hidden = S.view !== 'stores';
-  document.querySelector('nav > [data-view=stores]').setAttribute('aria-expanded', S.view === 'stores');
-  $('store-nav').querySelectorAll('button').forEach(b => { if (b.dataset.id === S.site) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  $('store-nav').querySelectorAll('button').forEach(b => { if (S.view === 'stores' && b.dataset.id === S.site) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 }
 
 const COLORS = { egs: '#4a4d55', gog: '#7b3fb5', amazon: '#c96f12', itchio: '#d6404a', ubisoft: '#2463c9', ea: '#c8372d', battlenet: '#1379c2', rockstar: '#b9820a', riot: '#bf2f3a', paradox: '#3f6b7d', zoomplatform: '#1d8a68', humble: '#a83a55' };
@@ -347,12 +355,13 @@ const img = (url, name) => url ? `<img src="${esc(url)}" alt="" data-alt="${esc(
 const initials = title => title.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 const jobFor = key => S.jobs.find(j => j.key === key && (j.state === 'waiting' || j.state === 'running'));
 
+const from = (g, more = '') => `<div class="muted small from"><i style="--c:${COLORS[g.store] || 'var(--accent)'}"></i>${esc(store(g.store)?.short || 'Added by you')}${more}</div>`;
 function installedCard(g) {
   return `<article class="game">
     <div class="cover">${img(g.art.cover || g.art.header, initials(g.title))}</div>
     <div class="game-info">
       <div class="name" title="${esc(g.title)}">${esc(g.title)}</div>
-      <div class="muted small">${esc(store(g.store)?.short || 'Added by you')}${g.umu_id ? '' : ' · No match'}</div>
+      ${from(g, g.umu_id ? '' : ' · No match')}
       <div class="bar">
         <button class="btn primary" data-act="play" data-key="${esc(g.key)}">Play</button>
         <details class="menu"><summary class="btn" aria-label="More options for ${esc(g.title)}">⋯</summary><div>
@@ -375,20 +384,25 @@ function ownedCard(g) {
   return `<article class="game owned">
     <div class="cover">${img(g.image, initials(g.title))}</div>
     <div class="game-info"><div class="name" title="${esc(g.title)}">${esc(g.title)}</div>
-      <div class="muted small">${esc(s?.short || '')}</div><div class="bar">${button.replace('class="btn"', 'class="btn" style="flex:1"')}</div></div></article>`;
+      ${from(g)}<div class="bar">${button.replace('class="btn"', 'class="btn" style="flex:1"')}</div></div></article>`;
 }
 
 const jobLabel = j => j.state === 'waiting' ? 'Waiting' : j.percent !== null ? `${Math.floor(j.percent)}%` : 'Installing';
 
 function renderGames() {
-  const all = [...S.games.map(g => ({ ...g, here: true })), ...S.owned].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }));
+  const recent = $('sort').value === 'played';
+  const all = [...S.games.map(g => ({ ...g, here: true })), ...S.owned].sort((a, b) => (recent ? (b.played || 0) - (a.played || 0) : 0) || a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }));
   const stores = S.stores.filter(s => all.some(g => g.store === s.id));
   if (S.store && !all.some(g => g.store === S.store)) S.store = '';
-  $('store-chips').innerHTML = [['', 'All'], ...stores.map(s => [s.id, s.short])].map(([id, name]) =>
+  $('tabs').innerHTML = [['all', 'All games'], ['installed', 'Installed'], ['owned', 'Not installed']].map(([id, name]) =>
+    `<button data-act="filterShow" data-id="${id}" aria-pressed="${id === S.show}">${name}</button>`).join('');
+  $('nav-count').textContent = all.length || '';
+  $('store-chips').hidden = stores.length < 2;
+  $('store-chips').innerHTML = [['', 'Every store'], ...stores.map(s => [s.id, s.short])].map(([id, name]) =>
     `<button class="chip" data-act="filterStore" data-id="${esc(id)}" aria-pressed="${id === S.store}">${esc(name)}</button>`).join('');
   $('filters').hidden = !all.length;
   $('refresh-all').hidden = !S.stores.some(s => s.authenticated);
-  const words = $('search').value.trim().toLowerCase(), show = $('show').value;
+  const words = $('search').value.trim().toLowerCase(), show = S.show;
   const list = all.filter(g => (!S.store || g.store === S.store) && (show === 'all' || (show === 'installed') === !!g.here) && g.title.toLowerCase().includes(words));
   const count = n => `${n} game${n === 1 ? '' : 's'}`;
   $('library-count').textContent = !all.length ? '' : list.length === all.length ? `${count(all.length)}, ${S.games.length} installed` : `${list.length} of ${count(all.length)}`;
@@ -396,7 +410,7 @@ function renderGames() {
   const html = list.length ? list.map(g => g.here ? installedCard(g) : ownedCard(g)).join('')
     : all.length ? '<p>No games match.</p>'
     : S.syncing.size ? '<h2>Getting your games…</h2><p>This can take a few minutes the first time.</p>'
-    : S.stores.some(s => s.authenticated) ? '<h2>No games found</h2><p>None of your accounts has Windows games. If you just bought one, click Refresh games.</p>'
+    : S.stores.some(s => s.authenticated) ? '<h2>No games found</h2><p>None of your accounts has Windows games. If you just bought one, choose Refresh games in the ⋯ menu above.</p>'
     : `<h2>Sign in to see your games</h2><p>Your games from every store you sign in to appear here together. You can also add games that are already on this computer.</p>
        <button class="btn primary" data-view="accounts">Sign in to a store</button> <button class="btn" data-view="add">Add a game</button>`;
   if (html !== renderGames.last) $('games').innerHTML = renderGames.last = html;  // redrawing closes menus
@@ -412,6 +426,9 @@ function renderNotices() {
 function renderJobs() {
   $('jobs').hidden = !S.jobs.length;
   const busy = j => j.state === 'waiting' || j.state === 'running';
+  const now = S.jobs.find(j => j.state === 'running') || S.jobs.find(busy);  // also at the foot of the sidebar, wherever you are
+  $('now').hidden = !now;
+  $('now').innerHTML = now ? `<div><span class="name">${esc(now.title)}</span><b>${jobLabel(now)}</b></div><progress max="100" ${now.percent !== null ? `value="${now.percent}"` : ''} aria-label="${esc(now.title)}"></progress>` : '';
   $('jobs').innerHTML = S.jobs.map(j => `<div class="row"><div class="grow"><div class="name">${esc(j.title)}</div>
       <div class="small muted" style="overflow-wrap:anywhere">${esc(j.message)}${j.percent !== null && busy(j) ? ` · ${j.percent.toFixed(0)}%` : ''}${j.eta && busy(j) ? ` · ${esc(j.eta)} left` : ''}</div>
       ${j.state === 'running' ? `<progress max="100" ${j.percent !== null ? `value="${j.percent}"` : ''} aria-label="${esc(j.title)}"></progress>` : ''}</div>
@@ -621,7 +638,8 @@ const ACTIONS = {
     document.body.innerHTML = '<main><p class="muted">DummyLauncher has stopped. Running games keep running.</p></main>';
   },
   filterStore: d => { S.store = d.id; renderGames(); $('store-chips').querySelector('[aria-pressed=true]')?.focus(); },
-  seeGames: d => { S.store = d.id; $('search').value = ''; $('show').value = 'all'; renderGames(); show('library'); },
+  filterShow: d => { S.show = d.id; renderGames(); $('tabs').querySelector('[aria-pressed=true]').focus(); },
+  seeGames: d => { S.store = d.id; $('search').value = ''; S.show = 'all'; renderGames(); show('library'); },
   refreshAll: () => syncStores(signedIn()),
   refreshOne: d => syncStores([d.id]),
   install: d => install(d.store, d.id, d.title),
@@ -712,7 +730,7 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.replaceWith(e.target.dataset.alt || ''); }, true);
 $('search').addEventListener('input', renderGames);
-$('show').addEventListener('change', renderGames);
+$('sort').addEventListener('change', renderGames);
 $('inst-store').addEventListener('change', () => { $('id-help').textContent = ID_HELP[$('inst-store').value] || ''; });
 $('match-title').addEventListener('keydown', e => { if (e.key === 'Enter') run(ACTIONS.match); });
 

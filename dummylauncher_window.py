@@ -503,8 +503,8 @@ class StorePane(QWidget):
             "QToolButton { background: transparent; border: 0; border-radius: 4px; padding: 7px; } QToolButton:hover { background: rgb(49,54,59); } "
             "QToolButton:disabled { background: transparent; } "
             "#address { background: rgb(21,28,35); border: 1px solid rgb(59,64,69); border-radius: 4px; padding: 6px 12px; color: rgb(189,195,199); } "
-            "#note { background: rgb(52,108,146); padding: 8px 14px; } "
-            "QProgressBar { border: 0; background: rgb(59,64,69); } QProgressBar::chunk { background: rgb(86,159,204); }")
+            "#note { background: rgb(75,67,33); padding: 8px 14px; } "
+            "QProgressBar { border: 0; background: rgb(59,64,69); } QProgressBar::chunk { background: rgb(242,194,27); }")
         self.back = self.button("Back", line_icon([(14, 6), (8, 12), (14, 18)]), lambda: self.page and self.page.triggerAction(QWebEnginePage.WebAction.Back))
         self.forward = self.button("Forward", line_icon([(10, 6), (16, 12), (10, 18)]), lambda: self.page and self.page.triggerAction(QWebEnginePage.WebAction.Forward))
         reload = self.button("Reload", line_icon([(18, 4), (18, 8), (14, 8)], arc=True), lambda: self.page and self.page.triggerAction(QWebEnginePage.WebAction.Reload))
