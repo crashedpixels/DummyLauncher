@@ -410,7 +410,7 @@ def make_app() -> QApplication:
     app.setStyleSheet("QWidget { background: rgb(36,39,44); color: rgb(239,240,241); } "
                       "QLineEdit, QPushButton { background: rgb(21,28,35); border: 1px solid rgb(59,64,69); border-radius: 4px; padding: 6px 12px; }")
     icon = QPixmap()
-    icon.loadFromData(steam.make_placeholder("_icon", "DummyLauncher"))
+    icon.loadFromData(steam.app_icon())
     app.setWindowIcon(QIcon(icon))
     return app
 

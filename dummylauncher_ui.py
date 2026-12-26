@@ -10,6 +10,7 @@ APP_HTML = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DummyLauncher</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256' width='256' height='256'%3E%3Crect width='256' height='256' rx='52' fill='%23111214'/%3E%3Ccircle cx='128' cy='128' r='102' fill='%23f2c21b'/%3E%3Cpath d='M128 128V36A92 92 0 0 0 36 128ZM128 128V220A92 92 0 0 0 220 128Z' fill='%23111214'/%3E%3C/svg%3E">
 <style>
   :root {
     --bg: rgb(21,28,35); --bg-alt: rgb(26,33,42); --panel: rgb(36,39,44); --raised: rgb(49,54,59); --border: rgb(59,64,69);
@@ -28,7 +29,8 @@ APP_HTML = r"""<!DOCTYPE html>
   code, pre { font-family: "Hack", ui-monospace, monospace; font-size: 12px; }
 
   aside { width: 256px; flex: none; position: sticky; top: 0; height: 100vh; padding: 20px 12px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
-  .brand { font-size: 19px; font-weight: 700; padding: 0 12px 16px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; padding: 0 12px 16px; }
+  .brand::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: conic-gradient(#f2c21b 0 25%, #111214 0 50%, #f2c21b 0 75%, #111214 0); border: 2px solid #f2c21b; }
   nav { display: grid; gap: 2px; }
   nav button, .plain { width: 100%; text-align: left; border: 0; border-radius: 4px; padding: 9px 12px; background: none; color: var(--muted); cursor: pointer; }
   nav button:hover, .plain:hover { background: var(--raised); color: var(--text); }

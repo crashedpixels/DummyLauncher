@@ -275,6 +275,24 @@ def make_placeholder(slot: str, title: str) -> bytes:
     return canvas.png()
 
 
+def app_icon() -> bytes:
+    """DummyLauncher's own icon, the crash-test marker, as a PNG."""
+    size, black, yellow = 512, (17, 18, 20), (242, 194, 27)
+    canvas, mid = Canvas(size, size, black, black, transparent=True), size / 2
+    for y in range(size):
+        dy = y + 0.5 - mid
+        edge = max(0.0, abs(dy) - (mid - 104))  # rounded corners
+        inset = 104 - (104 ** 2 - edge ** 2) ** 0.5
+        canvas.span(y, inset, size - inset, black)
+        if abs(dy) < 204:
+            half = (204 ** 2 - dy ** 2) ** 0.5
+            canvas.span(y, mid - half, mid + half, yellow)
+        if abs(dy) < 184:  # black quarters: top left and bottom right
+            half = (184 ** 2 - dy ** 2) ** 0.5
+            canvas.span(y, *((mid - half, mid) if dy < 0 else (mid, mid + half)), black)
+    return canvas.png()
+
+
 def write_art(grid: Path, appid: int, title: str, images: Dict[str, Path]) -> Path:
     """
     Fill every art slot. Only empty slots and our placeholders are written, so

@@ -127,25 +127,15 @@ cp "${APPDIR}/${APP_ID}.desktop" "${APPDIR}/usr/share/applications/${APP_ID}.des
 # Scalable vector icon
 cat > "${APPDIR}/${APP_ID}.svg" <<'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#151c23"/>
-      <stop offset="100%" stop-color="#24272c"/>
-    </linearGradient>
-    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#55a1cd"/>
-      <stop offset="100%" stop-color="#346c92"/>
-    </linearGradient>
-  </defs>
-  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
-  <circle cx="128" cy="128" r="76" fill="none" stroke="url(#ring)" stroke-width="18"/>
-  <path d="M108 92 L168 128 L108 164 Z" fill="url(#ring)"/>
+  <rect width="256" height="256" rx="52" fill="#111214"/>
+  <circle cx="128" cy="128" r="102" fill="#f2c21b"/>
+  <path d="M128 128V36A92 92 0 0 0 36 128ZM128 128V220A92 92 0 0 0 220 128Z" fill="#111214"/>
 </svg>
 EOF
 cp "${APPDIR}/${APP_ID}.svg" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
 # .DirIcon has to be a PNG; draw it with the app's own icon code.
 PYTHONPATH="${SCRIPT_DIR}" "${PYTHON}" -B -c \
-  'import sys, dummylauncher_steam as s; sys.stdout.buffer.write(s.make_placeholder("_icon", "DummyLauncher"))' \
+  'import sys, dummylauncher_steam as s; sys.stdout.buffer.write(s.app_icon())' \
   > "${APPDIR}/.DirIcon"
 
 # AppRun entrypoint
