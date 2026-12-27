@@ -16,7 +16,7 @@ APP_HTML = r"""<!DOCTYPE html>
   :root {
     --bg: rgb(21,28,35); --bg-alt: rgb(26,33,42); --panel: rgb(36,39,44); --raised: rgb(49,54,59); --border: rgb(59,64,69);
     --text: rgb(239,240,241); --muted: rgb(189,195,199);
-    --faint: rgb(162,171,179); --accent: rgb(242,194,27); --accent-hover: rgb(255,210,58); --on-accent: rgb(31,31,38); --focus: rgb(242,194,27); --selected: rgba(242,194,27,.15);
+    --faint: rgb(152,161,169); --accent: rgb(242,194,27); --accent-hover: rgb(255,210,58); --on-accent: rgb(31,31,38); --focus: rgb(242,194,27); --selected: rgba(242,194,27,.15);
     --ok: rgb(143,187,87); --warn: rgb(217,149,79); --bad: rgb(236,95,108);
     color-scheme: dark; accent-color: var(--accent);
   }

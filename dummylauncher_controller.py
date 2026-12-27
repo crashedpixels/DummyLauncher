@@ -1,5 +1,5 @@
 """
-Per-game controller settings, through DummyPSC (psctrl) on this computer: PlayStation or Xbox mode and the
+Per-game controller settings, through DummyController on this computer: PlayStation or Xbox mode and the
 lightbar color. They're set before the game starts, because many games only look for controllers then, and
 put back when it ends.
 """
@@ -16,7 +16,7 @@ from typing import Dict, Iterator, Optional
 
 import dummylauncher_core as core
 
-PSCTRL_URL = "http://127.0.0.1:8741"
+CONTROLLER_URL = "http://127.0.0.1:8741"
 RESTORE_PATH = core.CONFIG_DIR / "controller.json"  # what to put back, in case we're killed before the game ends
 MODES = ("sony", "xbox")
 
@@ -31,21 +31,21 @@ def clean(mode: str, color: str) -> Dict[str, str]:
     return {k: v for k, v in (("output_mode", mode), ("lightbar_color", color)) if v}
 
 
-def _psctrl(path: str, body: Optional[Dict] = None) -> Dict[str, str]:
-    """Returns psctrl's settings."""
+def _ask(path: str, body: Optional[Dict] = None) -> Dict[str, str]:
+    """Returns DummyController's settings."""
     data = None if body is None else json.dumps(body).encode()
-    request = urllib.request.Request(PSCTRL_URL + path, data=data, headers={"Content-Type": "application/json"})
+    request = urllib.request.Request(CONTROLLER_URL + path, data=data, headers={"Content-Type": "application/json"})
     # Never through a proxy: this is our own computer
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=3) as reply:
         return json.load(reply)["config"]
 
 
 def _put_back(saved: Dict) -> None:
-    now = _psctrl("/api/status")
+    now = _ask("/api/status")
     # Leave alone what was changed by hand during the game
     back = {k: v for k, v in saved["before"].items() if now.get(k) == saved["set"][k]}
     if back:
-        _psctrl("/api/config", back)
+        _ask("/api/config", back)
     RESTORE_PATH.unlink(missing_ok=True)
 
 
@@ -67,13 +67,13 @@ def settings_for(entry: core.GameEntry) -> Iterator[None]:
     saved = None
     try:
         if (entry.controller or RESTORE_PATH.exists()) and not _in_use() and entry.controller:
-            now = _psctrl("/api/status")
+            now = _ask("/api/status")
             change = {k: v for k, v in entry.controller.items() if now.get(k) != v}
             if change:
                 saved = {"pid": os.getpid(), "started": core.process_start(os.getpid()),
                          "before": {k: now.get(k, "") for k in change}, "set": change}
                 core.save_json(RESTORE_PATH, saved)
-                _psctrl("/api/config", change)
+                _ask("/api/config", change)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         core.warn(f"controller settings not used, is DummyController open? ({exc})")
     try:

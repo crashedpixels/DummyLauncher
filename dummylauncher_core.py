@@ -335,7 +335,7 @@ class GameEntry:
     proton_path: Optional[str] = None
     launch_args: List[str] = field(default_factory=list)
     extra_env: Dict[str, str] = field(default_factory=dict)
-    controller: Dict[str, str] = field(default_factory=dict)  # DummyPSC settings while it runs
+    controller: Dict[str, str] = field(default_factory=dict)  # DummyController settings while it runs
     mods: Dict = field(default_factory=dict)  # the mod loader, see dummylauncher_mods.py
     backups: Dict = field(default_factory=dict)  # of saves, see dummylauncher_saves.py
     art: Dict[str, str] = field(default_factory=dict)

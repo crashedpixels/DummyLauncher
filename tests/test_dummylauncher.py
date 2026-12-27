@@ -225,35 +225,35 @@ class CliTests(Base):
 
     def test_controller_settings_for_a_game(self):
         entry = self.add_portal()
-        psctrl = {"output_mode": "sony", "lightbar_color": "#111111"}
+        settings = {"output_mode": "sony", "lightbar_color": "#111111"}
         calls = []
 
         def fake(path, body=None):
             if body:
                 calls.append(body)
-                psctrl.update(body)
-            return dict(psctrl)
+                settings.update(body)
+            return dict(settings)
 
-        with mock.patch.object(controller, "_psctrl", fake):
+        with mock.patch.object(controller, "_ask", fake):
             with controller.settings_for(entry):  # nothing chosen
                 self.assertEqual(calls, [])
             entry.controller = controller.clean("xbox", "#FF8800")
             with controller.settings_for(entry):
-                self.assertEqual(psctrl, {"output_mode": "xbox", "lightbar_color": "#ff8800"})
+                self.assertEqual(settings, {"output_mode": "xbox", "lightbar_color": "#ff8800"})
                 with controller.settings_for(entry):  # a second game doesn't take over
                     pass
-                self.assertEqual(psctrl["output_mode"], "xbox")
-                psctrl["lightbar_color"] = "#222222"  # changed by hand
-            self.assertEqual(psctrl, {"output_mode": "sony", "lightbar_color": "#222222"})
+                self.assertEqual(settings["output_mode"], "xbox")
+                settings["lightbar_color"] = "#222222"  # changed by hand
+            self.assertEqual(settings, {"output_mode": "sony", "lightbar_color": "#222222"})
             self.assertFalse(controller.RESTORE_PATH.exists())
             # A launcher that was killed: the next game puts its settings back
-            psctrl["output_mode"] = "xbox"
+            settings["output_mode"] = "xbox"
             core.save_json(controller.RESTORE_PATH, {"pid": 1, "started": -1, "before": {"output_mode": "sony"}, "set": {"output_mode": "xbox"}})
             entry.controller = {}
             with controller.settings_for(entry):
-                self.assertEqual(psctrl["output_mode"], "sony")
+                self.assertEqual(settings["output_mode"], "sony")
         entry.controller = {"output_mode": "xbox"}
-        with mock.patch.object(controller, "PSCTRL_URL", "http://127.0.0.1:9"), controller.settings_for(entry):
+        with mock.patch.object(controller, "CONTROLLER_URL", "http://127.0.0.1:9"), controller.settings_for(entry):
             pass  # DummyPSC isn't open: the game still starts
         with self.assertRaises(ValueError):
             controller.clean("xbox", "red")
