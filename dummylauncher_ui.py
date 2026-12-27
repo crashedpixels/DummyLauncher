@@ -16,7 +16,7 @@ APP_HTML = r"""<!DOCTYPE html>
   :root {
     --bg: rgb(21,28,35); --bg-alt: rgb(26,33,42); --panel: rgb(36,39,44); --raised: rgb(49,54,59); --border: rgb(59,64,69);
     --text: rgb(239,240,241); --muted: rgb(189,195,199);
-    --faint: rgb(152,161,169); --accent: rgb(242,194,27); --accent-hover: rgb(255,210,58); --on-accent: rgb(31,31,38); --focus: rgb(242,194,27); --selected: rgba(242,194,27,.15);
+    --faint: rgb(162,171,179); --accent: rgb(242,194,27); --accent-hover: rgb(255,210,58); --on-accent: rgb(31,31,38); --focus: rgb(242,194,27); --selected: rgba(242,194,27,.15);
     --ok: rgb(143,187,87); --warn: rgb(217,149,79); --bad: rgb(236,95,108);
     color-scheme: dark; accent-color: var(--accent);
   }
@@ -63,7 +63,10 @@ APP_HTML = r"""<!DOCTYPE html>
   input:not([type=checkbox]), select { width: 100%; height: 38px; margin-top: 5px; padding: 0 11px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; font-weight: 400; }
   .bar input, .bar select { margin: 0; }
   .path { display: flex; gap: 8px; margin-top: 5px; } .path input { margin: 0; }
-  .check { display: flex; gap: 9px; align-items: center; }
+  .check { display: flex; gap: 10px; align-items: center; }
+  input[type=checkbox] { appearance: none; position: relative; flex: none; width: 36px; height: 20px; margin: 0; border: 1px solid var(--faint); border-radius: 10px; background: var(--bg); cursor: pointer; }
+  input[type=checkbox]::after { content: ""; position: absolute; left: 3px; top: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
+  input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); } input[type=checkbox]:checked::after { left: 19px; background: var(--on-accent); }
   details.more > summary { cursor: pointer; color: var(--muted); } details.more[open] > summary { margin-bottom: 14px; }
 
   .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 18px; }
@@ -88,7 +91,7 @@ APP_HTML = r"""<!DOCTYPE html>
   .menu .plain { color: var(--text); } .menu .plain:hover { background: var(--border); }
 
   .store { padding: 13px 16px; } .store .badge { width: 34px; height: 34px; border-radius: 7px; font-size: 15px; } .store .bar { flex: none; }
-  .store .name { display: flex; align-items: center; gap: 9px; } .store .menu div, .head .menu div { bottom: auto; top: calc(100% + 6px); }
+  .store .name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; white-space: normal; } .store .menu div, .head .menu div { bottom: auto; top: calc(100% + 6px); }
   .tag { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 3px; background: var(--raised); color: var(--muted); white-space: nowrap; }
   .tag.ok { background: rgba(126,166,75,.2); color: rgb(171,205,125); } .tag.warn { background: rgba(199,130,61,.2); color: rgb(232,174,115); }
 
@@ -101,6 +104,8 @@ APP_HTML = r"""<!DOCTYPE html>
   .list { padding: 0; } .empty { padding: 44px 20px; text-align: center; } .empty p { max-width: 520px; margin: 0 auto 16px; color: var(--muted); }
   table { width: 100%; border-collapse: collapse; } td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 
+  #controller-dialog, #remove-dialog, #uninstall-dialog { width: min(460px, 94vw); }
+  #controller-dialog > * + *, #remove-dialog > * + *, #uninstall-dialog > * + * { margin-top: 14px; } #controller-color { width: 64px; height: 34px; padding: 3px; }
   dialog { width: min(720px, 94vw); max-height: 86vh; padding: 20px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
   dialog::backdrop { background: rgba(0,0,0,.6); }
   dialog .bar { margin-top: 16px; justify-content: flex-end; } dialog .places { margin: 0 0 10px; justify-content: flex-start; }
@@ -341,7 +346,7 @@ function markNav() {
   $('store-nav').querySelectorAll('button').forEach(b => { if (S.view === 'stores' && b.dataset.id === S.site) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 }
 
-const COLORS = { egs: '#4a4d55', gog: '#7b3fb5', amazon: '#c96f12', itchio: '#d6404a', ubisoft: '#2463c9', ea: '#c8372d', battlenet: '#1379c2', rockstar: '#b9820a', riot: '#bf2f3a', paradox: '#3f6b7d', zoomplatform: '#1d8a68', humble: '#a83a55' };
+const COLORS = { egs: '#4a4d55', gog: '#7b3fb5', amazon: '#a85a0c', itchio: '#cf3843', ubisoft: '#2463c9', ea: '#c8372d', battlenet: '#1379c2', rockstar: '#8f6508', riot: '#bf2f3a', paradox: '#3f6b7d', zoomplatform: '#19795b', humble: '#a83a55' };
 const badge = s => `<span class="badge" style="--c:${COLORS[s.id] || '#4a4d55'}" aria-hidden="true">${esc(s.short[0].toUpperCase())}</span>`;
 function drawStoreNav() {
   const html = S.stores.map(s => `<button data-act="openStore" data-id="${esc(s.id)}">${badge(s)}${esc(s.short)}${s.authenticated ? '<span class="dot" role="img" aria-label="Signed in" title="Signed in"></span>' : ''}</button>`).join('');

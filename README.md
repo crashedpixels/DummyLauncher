@@ -18,7 +18,7 @@ The screenshots use sample games with placeholder art.
 - `dummylauncher_downloads.py` — installs from stores that offer plain downloads, and sets up stores' own apps.
 - `dummylauncher_uninstall.py` — deletes games it installed.
 - `dummylauncher_jobs.py` — the download queue.
-- `dummylauncher_ui.py` — the web page, in the colours of SteamOS's Vapor theme.
+- `dummylauncher_ui.py` — the web page, in the colors of SteamOS's Vapor theme.
 - `build_appimage.sh` — builds `DummyLauncher-x86_64.AppImage`.
 - `tests/` — offline tests.
 
