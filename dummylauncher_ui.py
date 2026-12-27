@@ -105,7 +105,9 @@ APP_HTML = r"""<!DOCTYPE html>
   table { width: 100%; border-collapse: collapse; } td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 
   #controller-dialog, #remove-dialog, #uninstall-dialog { width: min(460px, 94vw); }
-  #mods-dialog { width: min(600px, 94vw); } #mods-body > * + * { margin-top: 14px; } #mods-body ul { margin-bottom: 0; padding-left: 20px; } #mods-body .panel { margin-bottom: 0; } #mods-body .list { max-height: 40vh; overflow-y: auto; }
+  #mods-dialog, #saves-dialog { width: min(600px, 94vw); } #install-dialog { width: min(460px, 94vw); }
+  #mods-body > * + *, #saves-body > * + *, #install-dialog > * + * { margin-top: 14px; } .points { margin-bottom: 0; padding-left: 20px; } dialog .panel { margin-bottom: 0; } #mods-body .list, #saves-body .list { max-height: 40vh; overflow-y: auto; }
+  #saves-more { overflow-wrap: anywhere; } .keep { display: flex; align-items: center; gap: 10px; } .keep select { width: auto; margin: 0; }
   .note { padding: 11px 14px; border-radius: 4px; background: rgba(199,130,61,.2); }
   #controller-dialog > * + *, #remove-dialog > * + *, #uninstall-dialog > * + * { margin-top: 14px; } #controller-color { width: 64px; height: 34px; padding: 3px; }
   dialog { width: min(720px, 94vw); max-height: 86vh; padding: 20px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
@@ -224,6 +226,9 @@ APP_HTML = r"""<!DOCTYPE html>
     <div class="head"><h1>Settings</h1></div>
     <div class="panel form">
       <div>
+        <label class="field" for="cfg-backups">Keep save backups in <small>(existing ones aren't moved)</small></label>
+        <div class="path"><input id="cfg-backups"><button class="btn" data-act="browse" data-for="cfg-backups" data-pick="folder">Browse…</button></div>
+        </div><div>
         <label class="field" for="cfg-install">Install games in</label>
         <div class="path"><input id="cfg-install"><button class="btn" data-act="browse" data-for="cfg-install" data-pick="folder">Browse…</button></div>
       </div>
@@ -255,6 +260,17 @@ APP_HTML = r"""<!DOCTYPE html>
   <input type="color" id="controller-color" aria-label="Lightbar color">
   <form method="dialog" class="bar"><button class="btn">Cancel</button><button class="btn primary" value="yes">Save</button></form>
 </dialog>
+<dialog id="saves-dialog">
+  <h2 id="saves-title"></h2><div id="saves-body"></div>
+  <form method="dialog" class="bar" style="margin-top:18px"><button class="btn">Close</button></form>
+</dialog>
+<dialog id="install-dialog">
+  <h2 id="install-title"></h2>
+  <label class="check"><input type="checkbox" id="install-backups"> Back up my saves after playing</label>
+  <label class="keep" id="install-keep-row" hidden>Backups to keep <select id="install-keep"><option>3</option><option>5</option><option selected>10</option><option>20</option><option>50</option></select></label>
+  <p class="muted small">You can change this later under ⋯ &gt; Saves.</p>
+  <form method="dialog" class="bar"><button class="btn">Cancel</button><button class="btn primary" value="yes">Install</button></form>
+</dialog>
 <dialog id="mods-dialog">
   <h2 id="mods-title"></h2><div id="mods-body"></div>
   <form method="dialog" class="bar" style="margin-top:18px"><button class="btn">Close</button></form>
@@ -267,7 +283,7 @@ APP_HTML = r"""<!DOCTYPE html>
 <dialog id="uninstall-dialog">
   <h2 id="uninstall-title"></h2>
   <p>This deletes the game's files. You can install it again later.</p>
-  <label class="check"><input type="checkbox" id="uninstall-saves"> Also delete its saves and settings</label>
+  <label class="check"><input type="checkbox" id="uninstall-saves"> Also delete its saves and settings <small class="muted">(not its backups)</small></label>
   <form method="dialog" class="bar"><button class="btn">Cancel</button><button class="btn danger" value="yes">Uninstall</button></form>
 </dialog>
 <dialog id="file-dialog">
@@ -378,6 +394,7 @@ function installedCard(g) {
         <details class="menu"><summary class="btn" aria-label="More options for ${esc(g.title)}">⋯</summary><div>
           <button class="plain" data-act="getArt" data-key="${esc(g.key)}">Update art</button>
           <button class="plain" data-act="controller" data-key="${esc(g.key)}">Controller settings</button>
+          <button class="plain" data-act="saves" data-key="${esc(g.key)}">Saves</button>
           <button class="plain" data-act="mods" data-key="${esc(g.key)}">Mods</button>
           <button class="plain" data-act="log" data-key="${esc(g.key)}">View log</button>
           ${g.umu_id ? `<button class="plain" data-act="fixFile" data-key="${esc(g.key)}">Create custom fix file</button>` : ''}
@@ -488,6 +505,7 @@ function renderForms() {
   $('cfg-proton').value = S.config.default_proton || '';
   $('cfg-steam').value = S.config.steam_path || S.doctor.steam_path || '';
   $('cfg-install').value = S.config.install_root || '';
+  $('cfg-backups').value = S.config.backup_folder || '';
   $('cfg-sgdb').value = S.config.steamgriddb_api_key || '';
   $('tools').innerHTML = Object.entries(S.doctor.binaries || {}).map(([name, path]) =>
     `<tr><td><b>${esc(name)}</b></td><td class="muted">${esc(TOOL_USE[name] || '')}</td><td>${path ? `<span class="tag ok" title="${esc(path)}">Found</span>` : '<span class="tag">Not found</span>'}</td></tr>`).join('');
@@ -571,6 +589,36 @@ function finishPick(path) { const p = picker; picker = null; $('file-dialog').cl
 $('file-dialog').addEventListener('close', () => { if (picker) finishPick(null); });
 $('file-hidden').addEventListener('change', () => openFolder(picker.path));
 
+// The saves window. B is the game's state as the app last reported it.
+let B = {};
+const KINDS = { play: 'After playing', missed: 'Before playing', manual: 'Made by you', restore: 'Before a restore', mods: 'Before installing mods' };
+const bytes = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`;
+function drawSaves() {
+  const b = B, open = $('saves-more')?.open;
+  const when = t => new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  $('saves-body').innerHTML = `${b.problem ? `<p class="note"><b>The last backup didn't work.</b> ${esc(b.problem)}</p>` : ''}
+    <div class="keep"><label class="check"><input type="checkbox" id="saves-on" ${b.on ? 'checked' : ''}> <b>Back up after playing</b></label>
+      <label class="keep" style="margin-left:auto">Keep <select id="saves-keep">${[...new Set([3, 5, 10, 20, 50, b.keep])].sort((x, y) => x - y).map(n => `<option ${n === b.keep ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
+    ${b.includes.length ? '' : `<p class="note"><b>No saves found${b.played ? '' : ' yet'}.</b> ${b.played ? (b.on ? '' : 'Turn this on and play once, so that DummyLauncher can look for them. ') + 'If you know where this game keeps them, add that folder below.' : 'Play the game once, then look here again.'}</p>`}
+    ${b.backups.length ? `<div class="panel list">${b.backups.map(x => `<div class="row"><div class="grow"><div class="name">${esc(when(x.time))}</div><div class="muted small">${KINDS[x.kind] || ''} · ${bytes(x.size)}</div></div>
+      <button class="btn" data-act="restoreSave" data-id="${esc(x.id)}">Restore</button><button class="btn" data-act="deleteSave" data-id="${esc(x.id)}">Delete</button></div>`).join('')}</div>` : '<div class="panel empty"><b>No backups yet</b></div>'}
+    <div class="bar"><button class="btn primary" data-act="backUpNow" ${b.includes.length ? '' : 'disabled'}>Back up now</button></div>
+    <details class="more" id="saves-more" ${open || (b.played && !b.includes.length) ? 'open' : ''}><summary>What's included</summary>
+      <ul class="points" style="margin-top:0">${b.includes.map(x => `<li>${esc(x)}</li>`).join('') || '<li class="muted">Nothing yet</li>'}</ul>
+      ${b.folders.map(f => `<div class="row"><code class="grow">${esc(f)}</code><button class="btn" data-act="dropSaveFolder" data-path="${esc(f)}">Leave out</button></div>`).join('')}
+      <div class="bar" style="margin:12px 0"><button class="btn" data-act="addSaveFolder">Add a folder…</button></div>
+      <p class="muted small">Restoring puts all of this back as it was. Your current saves are backed up first. Backups you make yourself are never deleted automatically.<br>Kept in ${esc(b.where)}</p></details>`;
+}
+async function changeSaves(change) {
+  const key = B.key;
+  try {
+    const r = await api('/api/games/saves/change', { key, ...change });
+    toast(r.message);
+    if (B.key === key) B = { ...r, key };
+  } finally { if (B.key === key) drawSaves(); }
+}
+$('saves-dialog').addEventListener('change', () => run(() => changeSaves({ action: 'set', on: $('saves-on').checked, keep: +$('saves-keep').value })));
+
 // The mods window. M is the game's state as the app last reported it.
 let M = {};
 const ABOUT_CHEAT = m => m.anti_cheat ? `<p class="note"><b>This game uses ${esc(m.anti_cheat)}.</b> Playing it with mods can get you banned, or it may refuse to start.</p>`
@@ -581,7 +629,7 @@ function drawMods() {
   if (!m.supported) body.innerHTML = '<p>Mods aren\'t supported for this game.</p><p class="muted">They work with most games made with Unity or Unreal Engine 4 and 5.</p>';
   else if (!m.installed) body.innerHTML = `<p>${m.broken ? '<b>Mod support is damaged.</b> An update or repair of the game may have deleted part of it.'
       : m.found ? `This game already has ${esc(m.loader)}, which loads mods.` : `This game needs ${esc(m.loader)}, a free program that loads mods.`}</p>
-    <ul class="muted"><li>You download the mods yourself, from sites like Nexus Mods${m.loader_id === 'ue4ss' ? '' : ' or Thunderstore'}.</li><li>You can turn mods off or remove this at any time.</li>
+    <ul class="muted points"><li>You download the mods yourself, from sites like Nexus Mods${m.loader_id === 'ue4ss' ? '' : ' or Thunderstore'}.</li><li>You can turn mods off or remove this at any time.</li><li>The saves you have now are backed up first.</li>
     ${m.loader_id === 'melonloader' ? '<li>This kind of game is harder to mod, so it may not work. The first start can take several minutes.</li>' : ''}</ul>${ABOUT_CHEAT(m)}
     <div class="bar">${button('installMods', m.broken ? 'Repair' : m.found ? 'Use it' : 'Install mod support', 'primary')}</div>`;
   else body.innerHTML = `${m.updated ? `<div class="note"><p><b>The game was updated.</b> Some mods may need an update too. If it doesn't start, turn mods off.</p><div class="bar" style="margin-top:10px">${button('modsSeen', 'Got it')}</div></div>` : ''}
@@ -615,7 +663,19 @@ async function getArt(key) {
   await loadGames();
   return { problem: r.problem, message: `Found ${Object.keys(r.art).length} of 5 images.${r.problem ? ' ' + r.problem : ''}` };
 }
-async function install(store, app_id, title) { await api('/api/games/install', { store, app_id, title }); await pollJobs(); updateJobButtons(); }
+async function install(store, app_id, title) {  // false if cancelled
+  const box = $('install-dialog');
+  $('install-title').textContent = `Install ${title || 'this game'}?`;
+  $('install-backups').checked = false; $('install-keep-row').hidden = true;
+  box.returnValue = '';
+  box.showModal();
+  await new Promise(resolve => { box.onclose = resolve; });
+  if (box.returnValue !== 'yes') return false;
+  await api('/api/games/install', { store, app_id, title, backups: $('install-backups').checked ? +$('install-keep').value : 0 });
+  await pollJobs(); updateJobButtons();
+  return true;
+}
+$('install-backups').addEventListener('change', e => { $('install-keep-row').hidden = !e.target.checked; });
 
 const ACTIONS = {
   play: async d => toast((await api('/api/games/launch', { key: d.key })).message),
@@ -648,6 +708,22 @@ const ACTIONS = {
     }); };
     box.showModal();
   },
+  saves: async d => {
+    const r = await api('/api/games/saves', { key: d.key });
+    B = { ...r, key: d.key };
+    $('saves-body').innerHTML = '';
+    $('saves-title').textContent = `Saves for ${S.games.find(g => g.key === d.key)?.title}`;
+    drawSaves();
+    $('saves-dialog').showModal();
+  },
+  backUpNow: () => changeSaves({ action: 'now' }),
+  restoreSave: async (d, button) => { if (sure(button, 'Really restore?')) await changeSaves({ action: 'restore', id: d.id }); },
+  deleteSave: async (d, button) => { if (sure(button, 'Really delete?')) await changeSaves({ action: 'delete', id: d.id }); },
+  addSaveFolder: async () => {
+    const folder = await pickFile('Choose the folder with the saves', 'folder', S.games.find(g => g.key === B.key)?.install_dir);
+    if (folder) await changeSaves({ action: 'add-folder', folder });
+  },
+  dropSaveFolder: d => changeSaves({ action: 'remove-folder', folder: d.path }),
   mods: async d => {
     const r = await api('/api/games/mods', { key: d.key });
     M = { ...r, key: d.key };
@@ -712,8 +788,7 @@ const ACTIONS = {
   install: d => install(d.store, d.id, d.title),
   installById: async () => {
     if (!$('inst-id').value.trim()) throw new Error('Enter the game\'s ID.');
-    await install($('inst-store').value, $('inst-id').value.trim(), $('inst-title').value.trim());
-    show('library');
+    if (await install($('inst-store').value, $('inst-id').value.trim(), $('inst-title').value.trim())) show('library');
   },
   cancelJob: async d => { await api('/api/jobs/cancel', { id: +d.id }); await pollJobs(); updateJobButtons(); },
   clearJobs: async () => { await api('/api/jobs/clear', {}); await pollJobs(); },
@@ -774,7 +849,7 @@ const ACTIONS = {
   updateDb: async () => { toast('Updating…'); const r = await api('/api/umu-db/update', {}); await loadSetup(); toast(`Updated. ${r.entries} entries.`); },
   saveSettings: async () => {
     await api('/api/config', {
-      steam_path: $('cfg-steam').value.trim(), install_root: $('cfg-install').value.trim(),
+      steam_path: $('cfg-steam').value.trim(), install_root: $('cfg-install').value.trim(), backup_folder: $('cfg-backups').value.trim(),
       default_proton: $('cfg-proton').value || null, steamgriddb_api_key: $('cfg-sgdb').value.trim(),
     });
     await loadSetup();

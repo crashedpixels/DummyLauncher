@@ -18,6 +18,7 @@ The screenshots use sample games with placeholder art.
 - `dummylauncher_downloads.py` — installs from stores that offer plain downloads, and sets up stores' own apps.
 - `dummylauncher_uninstall.py` — deletes games it installed.
 - `dummylauncher_mods.py` — installs mod loaders and mods.
+- `dummylauncher_saves.py` — backs up and restores saves.
 - `dummylauncher_jobs.py` — the download queue.
 - `dummylauncher_ui.py` — the web page, in the colors of SteamOS's Vapor theme.
 - `build_appimage.sh` — builds `DummyLauncher-x86_64.AppImage`.
@@ -72,6 +73,16 @@ To delete a game, use **⋯ > Uninstall**. Its saves and settings are kept unles
 
 These stores have no official public API for this, so a change on their side can break signing in or listing games until DummyLauncher is updated. How each one works comes from legendary, gogdl, nile, [Heroic](https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher), [Lutris](https://github.com/lutris/lutris) and [Playnite](https://github.com/JosefNemec/PlayniteExtensions).
 
+## Save backups
+
+Off unless you turn them on, when installing a game or later under **⋯ > Saves**. Saves are then backed up each time you stop playing, if they changed.
+
+- **What's included:** the game's files in its Windows user folders, its own registry settings, and small files beside the game that changed while you played with backups on. **What's included** lists them, and you can add a folder.
+- **Restoring** puts all of that back as it was, after backing up what's there now.
+- Automatic backups are deleted once there are more than you chose to keep. Ones you make yourself stay. Uninstalling a game keeps its backups.
+- If a game shares its Windows folder with another, as some imported from Heroic do, only files that changed while you played are included.
+- Backups happen only when the game is started by DummyLauncher or its Steam shortcut. They stay on this computer; they aren't synced.
+
 ## Mods
 
 **⋯ > Mods** on a game installs the mod loader that fits it, then adds mods and turns them on or off. You download the mods yourself.
@@ -120,6 +131,7 @@ From source, install the first four yourself; Epic sign-in then uses your web br
 | Settings, library, overrides (each with a `.bak`) | `~/.config/dummylauncher/` |
 | Game prefixes | `~/.local/share/dummylauncher/prefixes/` |
 | Windows client prefixes | `~/.local/share/dummylauncher/launcher_prefixes/` |
+| Save backups (`.zip` files; you can change this in Settings) | `~/.local/share/dummylauncher/backups/` |
 | Logs from the last run and install of each game | `~/.cache/dummylauncher/logs/` |
 | Store sign-ins (don't share these) | `~/.config/dummylauncher/accounts/`, `~/.local/share/dummylauncher/sessions/`, `~/.config/legendary/`, `~/.config/nile/` |
 | Custom fix files | `~/.config/protonfixes/localfixes/umu-<id>.py` |

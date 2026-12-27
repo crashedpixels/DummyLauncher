@@ -41,6 +41,7 @@ import dummylauncher_accounts as accounts  # noqa: E402
 import dummylauncher_downloads as downloads  # noqa: E402
 import dummylauncher_jobs as jobs  # noqa: E402
 import dummylauncher_mods as mods  # noqa: E402
+import dummylauncher_saves as saves  # noqa: E402
 import dummylauncher_uninstall as uninstall  # noqa: E402
 import dummylauncher_steam as steam  # noqa: E402
 
@@ -773,14 +774,14 @@ if args[0] == "install":
 else:
     print(json.dumps({"game": {"title": "My Game"}, "install": {"install_path": str(game)}}))
 """)
-        body = {"store": "egs", "app_id": "app", "title": "My Game"}
+        body = {"store": "egs", "app_id": "app", "title": "My Game", "backups": 5}
         self.assertEqual(self.request("/api/games/install", body)[0], 400)  # not signed in
         write(HOME / ".config/legendary/user.json", "{}")
         jobs.queue.clear()
         self.assertEqual(self.request("/api/games/install", body)[0], 200)
         [job] = self.wait_for_jobs()
         self.assertEqual((job["state"], job["key"], job["title"]), ("done", "egs:app", "My Game"), job)
-        self.assertIn("egs:app", core.load_library())
+        self.assertEqual(core.load_library()["egs:app"].backups, {"on": True, "keep": 5})
         self.request("/api/games/install", {"store": "egs", "app_id": "bad"})
         self.assertEqual(self.wait_for_jobs()[-1]["state"], "failed")
 
@@ -1462,6 +1463,243 @@ class ModTests(Base):
         with self.assertRaises(ValueError):
             app.api_change_mods({"key": key, "action": "other"})
         self.assertEqual(app.api_browse({"path": str(HOME / "Downloads"), "kind": "mods"})["files"], ["Trees.zip"])
+
+
+REG = """WINE REGISTRY Version 2
+;; All keys relative to REGISTRY\\\\User
+
+[Control Panel\\\\Colors] 1
+"a"="b"
+
+[Software\\\\Ann\\\\Valley] 2
+"level"=dword:%s
+
+[Software\\\\Wine\\\\Fonts] 3
+"x"="%s"
+
+"""
+
+
+class SaveTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.game = HOME / "Games/Valley"
+        self.cli("hook", "custom", str(write(self.game / "Valley.exe")), "--title", "Valley", "--appid", "umu-default")
+        (self.entry,) = core.load_library().values()
+        self.prefix = Path(self.entry.prefix_path)
+        self.user = self.prefix / "drive_c/users/steamuser"
+
+    def play_once(self, level="00000001"):
+        write(self.user / "Documents/My Games/Valley/slot1.sav", f"level {level}")
+        write(self.prefix / "user.reg", REG % (level, "w" + level))
+
+    def reload(self):
+        self.entry = core.load_library()[self.entry.key]
+        return self.entry
+
+    def kinds(self):
+        return [b["kind"] for b in saves.status(self.entry)["backups"]]
+
+    def newest(self):
+        return saves.status(self.entry)["backups"][0]["id"]
+
+    def files(self):
+        return {str(p.relative_to(HOME)): p.read_bytes() for p in HOME.rglob("*") if p.is_file() and saves.folder(self.entry) not in p.parents and ".config" not in p.parts}
+
+    def test_what_belongs_to_the_game(self):
+        self.assertEqual(saves.status(self.entry)["includes"], [])
+        self.play_once()
+        write(self.user / "AppData/LocalLow/Ann/Valley/data.json")
+        for junk in ("AppData/Local/Temp/x", "AppData/Local/Microsoft/x", "AppData/Local/Valley/Cache/x", "AppData/Local/Valley/run.log"):
+            write(self.user / junk)
+        write(HOME / "private/secret")
+        (self.user / "Pictures").symlink_to(HOME / "private")
+        (self.user / "link").symlink_to(HOME / "private/secret")
+        data = saves.collect(self.entry)
+        self.assertEqual(sorted(data.files), ["users/steamuser/AppData/LocalLow/Ann/Valley/data.json", "users/steamuser/Documents/My Games/Valley/slot1.sav"])
+        self.assertTrue(data.registry.startswith("[Software") and "level" in data.registry and "Fonts" not in data.registry)
+        self.assertEqual(saves.status(self.entry)["includes"], ["AppData/LocalLow/Ann/Valley", "Documents/My Games/Valley", "The game's registry settings"])
+
+    def test_back_up_and_restore(self):
+        with self.assertRaisesRegex(RuntimeError, "No saves were found"):
+            saves.back_up_now(self.entry)
+        self.play_once()
+        write(self.user / "Downloads/other.log")  # never backed up, so never deleted
+        slot = self.user / "Documents/My Games/Valley/slot1.sav"
+        os.utime(slot, ns=(10**18 + 7, 10**18 + 7))
+        saves.back_up_now(self.entry)
+        self.assertIn("already", saves.back_up_now(self.entry))
+        first, before = self.newest(), self.files()
+        self.play_once("00000009")
+        write(self.user / "Documents/My Games/Valley/slot2.sav", "later")
+        later = self.files()
+        saves.restore(self.entry, first)
+        after = self.files()
+        self.assertIn(b"w00000009", after.pop(str((self.prefix / "user.reg").relative_to(HOME))))  # Wine's own part stays
+        before.pop(str((self.prefix / "user.reg").relative_to(HOME)))
+        self.assertEqual(after, before)
+        self.assertEqual(slot.stat().st_mtime_ns, 10**18 + 7)
+        self.assertIn("dword:00000001", (self.prefix / "user.reg").read_text())
+        self.assertEqual(self.kinds(), ["restore", "manual"])
+        self.assertIsNot(saves.back_up(self.entry, "play"), True)  # same as the first
+        saves.restore(self.entry, self.newest())  # and back again
+        now = self.files()
+        reg = str((self.prefix / "user.reg").relative_to(HOME))
+        self.assertEqual(sorted(now.pop(reg).split(b"\n")), sorted(later.pop(reg).split(b"\n")))
+        self.assertEqual(now, later)
+
+    def test_playing(self):
+        fake_tool("umu-run", """
+import time
+user = Path(os.environ["WINEPREFIX"]) / "drive_c/users/steamuser"
+user.mkdir(parents=True, exist_ok=True)
+n = len(list(user.glob("*.sav")))
+(user / f"{n}.sav").write_text(str(n))
+Path("GAME.SAV").write_text(str(n)); Path("debug.log").write_text("x"); Path("patch.pak").write_text("x")
+""")
+        write(self.game / "readme.txt")
+        os.utime(self.game / "readme.txt", (1, 1))
+        self.cli("launch", self.entry.key)
+        self.assertEqual(self.kinds(), [])  # off unless asked for
+        saves.configure(self.entry, True, 3)
+        self.cli("launch", self.entry.key)
+        self.reload()
+        self.assertEqual(self.entry.backups["files"], ["game/GAME.SAV"])
+        self.assertEqual(self.kinds(), ["play", "missed"])
+        for _ in range(4):
+            self.cli("launch", self.entry.key)
+        self.assertEqual(self.kinds(), ["play"] * 3)
+        saves.restore(self.entry, saves.status(self.entry)["backups"][-1]["id"])
+        self.assertEqual((self.game / "GAME.SAV").read_text(), "3")
+        self.assertEqual(sorted(p.name for p in self.user.iterdir()), ["0.sav", "1.sav", "2.sav", "3.sav"])
+        self.assertTrue((self.game / "patch.pak").exists())
+
+    def test_stopped_by_steam(self):
+        fake_tool("umu-run", """
+import time
+user = Path(os.environ["WINEPREFIX"]) / "drive_c/users/steamuser"
+user.mkdir(parents=True)
+(user / "a.sav").write_text("x"); time.sleep(30)
+""")
+        saves.configure(self.entry, True, 3)
+        proc = subprocess.Popen([sys.executable, str(ROOT / "dummylauncher.py"), "launch", self.entry.key])
+        deadline = time.time() + 10
+        while time.time() < deadline and not (self.user / "a.sav").exists():
+            time.sleep(0.05)
+        proc.terminate()
+        proc.wait(15)
+        self.assertEqual(self.kinds(), ["play"])
+
+    def test_problems_do_not_stop_the_game(self):
+        fake_tool("umu-run", '(HOME / "played").write_text("")')
+        self.play_once()
+        saves.configure(self.entry, True, 3)
+        core.update_config({"backup_folder": str(write(HOME / "a-file") / "sub")})
+        self.cli("launch", self.entry.key)
+        self.assertTrue((HOME / "played").exists())
+        self.assertTrue(saves.status(self.reload())["problem"])
+        core.update_config({"backup_folder": ""})
+        self.cli("launch", self.entry.key)
+        self.assertEqual(saves.status(self.reload())["problem"], "")
+
+    def test_shared_windows_folder(self):
+        self.play_once()
+        self.cli("hook", "custom", str(write(HOME / "Games/B/B.exe")), "--title", "B", "--appid", "umu-default")
+        with core.edit_library() as library:
+            library["none:B"].prefix_path = self.entry.prefix_path
+        self.assertEqual(saves.collect(self.entry), saves.Data({}, ""))  # can't tell whose they are
+        start = time.time() - 1
+        write(self.user / "Documents/mine.sav")
+        os.utime(self.user / "Documents/My Games/Valley/slot1.sav", (1, 1))
+        saves.after_play(self.entry, start)
+        self.reload()
+        self.assertEqual(list(saves.collect(self.entry).files), ["users/steamuser/Documents/mine.sav"])
+        write(self.user / "Documents/of-b.sav")
+        saves.restore(self.entry, self.newest())
+        self.assertTrue((self.user / "Documents/of-b.sav").exists())
+
+    def test_folder_chosen_by_the_user(self):
+        folder = self.game / "Save Data"
+        write(folder / "one", "1")
+        for bad in (HOME, HOME.parent, Path("/"), Path("/etc/ssl"), HOME / "nowhere", core.DATA_DIR):
+            with self.assertRaises(RuntimeError, msg=bad):
+                saves.add_folder(self.entry, str(bad))
+        saves.add_folder(self.entry, str(folder))
+        saves.back_up_now(self.entry)
+        write(folder / "two", "2")
+        write(folder / "one", "changed")
+        backup = self.newest()
+        saves.remove_folder(self.entry, str(folder))
+        with self.assertRaisesRegex(RuntimeError, "Add that folder first"):
+            saves.restore(self.entry, backup)
+        saves.add_folder(self.entry, str(folder))
+        saves.restore(self.entry, backup)
+        self.assertEqual({p.name: p.read_text() for p in folder.iterdir()}, {"one": "1"})
+
+    def test_bad_backups_change_nothing(self):
+        self.play_once()
+        saves.back_up_now(self.entry)
+        good = saves._list(self.entry)[0][0]
+        info = saves._info(good)
+        self.play_once("00000002")
+
+        def forge(name, files):
+            with zipfile.ZipFile(good.with_name(name), "w") as z:
+                z.writestr("backup.json", json.dumps({**info, "files": files}))
+                for file in files:
+                    z.writestr(file, "evil")
+            return name[:-4]
+
+        write(HOME / "elsewhere/x")
+        (self.user / "Out").symlink_to(HOME / "elsewhere")
+        before = self.files()
+        for name in ("users/../../../evil", "game/../evil", "users//etc/evil", "users/steamuser/Out/x", "folder0/x", "other/x"):
+            with self.assertRaises((RuntimeError, IndexError), msg=name):
+                saves.restore(self.entry, forge("x.zip", {name: [4, 1]}))
+        data = bytearray(good.read_bytes())
+        at = data.index(b"slot1.sav", data.index(b"PK\x03\x04", 10)) + 12
+        data[at] ^= 255
+        good.with_name("y.zip").write_bytes(data)
+        with self.assertRaisesRegex(RuntimeError, "can't be read"):
+            saves.restore(self.entry, "y")
+        write(good.with_name("z.zip"), "nonsense")
+        for missing in ("z", "../x", "gone"):
+            with self.assertRaisesRegex(RuntimeError, "isn't there"):
+                saves.restore(self.entry, missing)
+        self.assertEqual(self.files(), before)
+        with mock.patch.object(uninstall, "is_running", return_value=True), self.assertRaisesRegex(RuntimeError, "is running"):
+            saves.restore(self.entry, good.stem)
+
+    def test_own_backups_are_not_tidied_up(self):
+        for n in range(6):
+            self.play_once(f"0000000{n}")
+            saves.back_up(self.entry, "manual" if n < 2 else "mods")
+        self.assertEqual(self.kinds(), ["mods"] * 3 + ["manual"] * 2)
+        app.api_change_saves({"key": self.entry.key, "action": "delete", "id": self.newest()})
+        self.assertEqual(len(self.kinds()), 4)
+
+    def test_after_uninstalling(self):
+        self.play_once()
+        saves.back_up_now(self.entry)
+        shutil.rmtree(self.prefix)
+        self.assertEqual(self.kinds(), ["manual"])
+        with self.assertRaisesRegex(RuntimeError, "Start the game once"):
+            saves.restore(self.entry, self.newest())
+        self.play_once("00000000")
+        saves.restore(self.entry, self.newest())
+        self.assertIn("00000001", (self.user / "Documents/My Games/Valley/slot1.sav").read_text())
+
+    def test_requests_from_the_page(self):
+        self.play_once()
+        key = self.entry.key
+        reply = app.api_change_saves({"key": key, "action": "set", "on": True, "keep": 5})
+        self.assertEqual((reply["on"], reply["keep"]), (True, 5))
+        self.assertEqual(len(app.api_change_saves({"key": key, "action": "now"})["backups"]), 1)
+        for bad in ({"action": "set", "keep": 0}, {"action": "other"}):
+            with self.assertRaises(ValueError):
+                app.api_change_saves({"key": key, **bad})
+        self.cli("hook", "custom", str(self.game / "Valley.exe"), "--title", "Valley", "--appid", "umu-default")
+        self.assertTrue(core.load_library()[key].backups["on"])  # adding it again keeps this
 
 
 class PageTest(Base):

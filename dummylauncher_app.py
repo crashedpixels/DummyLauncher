@@ -33,6 +33,7 @@ import dummylauncher_core as core
 import dummylauncher_downloads as downloads
 import dummylauncher_jobs as jobs
 import dummylauncher_mods as mods
+import dummylauncher_saves as saves
 import dummylauncher_steam as steam
 import dummylauncher_uninstall as uninstall
 from dummylauncher_ui import APP_HTML
@@ -40,7 +41,7 @@ from dummylauncher_ui import APP_HTML
 
 # Settings the web page may change. post_install_hook runs a command, so it is
 # deliberately missing: it can only be set by editing config.json.
-WEB_SETTINGS = ("steam_path", "default_proton", "install_root", "steamgriddb_api_key")
+WEB_SETTINGS = ("steam_path", "default_proton", "install_root", "backup_folder", "steamgriddb_api_key")
 
 # Catalog of storefronts, login hooks, web stores, and Windows client launchers
 STOREFRONTS: List[Dict] = [
@@ -487,6 +488,8 @@ def api_install(body: Dict) -> Dict:
     args = ["install", store, app_id]
     if title:
         args.append(f"--title={title}")
+    if body.get("backups"):
+        args.append(f"--backups={saves.check_keep(body['backups'])}")
     humble = (lambda: {downloads.URL_VARIABLE: downloads.humble_url(app_id)}) if store == "humble" else None
     job = jobs.queue.add(core.game_key(store, app_id), title or app_id, args, humble)
     return {"ok": True, "job": job.public()}
@@ -532,10 +535,14 @@ def api_delete(body: Dict) -> Dict:
     return {"ok": True, "message": uninstall.remove(get_game(body), "Removed from your library.")}
 
 
+def not_installing(entry: core.GameEntry) -> None:
+    if any(j["key"] == entry.key and j["state"] in (jobs.WAITING, jobs.RUNNING) for j in jobs.queue.list()):
+        raise RuntimeError(f"{entry.title} is being installed. Wait for that to finish, or stop it.")
+
+
 def api_uninstall(body: Dict) -> Dict:
     entry = get_game(body)
-    if any(j["key"] == entry.key and j["state"] in (jobs.WAITING, jobs.RUNNING) for j in jobs.queue.list()):
-        raise RuntimeError(f"{entry.title} is being installed. Stop that first.")
+    not_installing(entry)
     return {"ok": True, "message": uninstall.uninstall(entry, core.load_config(), body.get("delete_saves") is True)}
 
 
@@ -558,8 +565,7 @@ def api_mods(body: Dict) -> Dict:
 def api_change_mods(body: Dict) -> Dict:
     """Do one thing, then report how things are now."""
     entry, action, on = get_game(body), text(body, "action"), body.get("on") is True
-    if any(j["key"] == entry.key and j["state"] in (jobs.WAITING, jobs.RUNNING) for j in jobs.queue.list()):
-        raise RuntimeError(f"{entry.title} is being installed. Wait for that to finish.")
+    not_installing(entry)
     if action in ("switch-mod", "delete-mod"):
         change = mods.switch_mod if action == "switch-mod" else mods.delete_mod
         message = change(entry, int(body.get("place") or 0), str(body.get("name") or ""), on)
@@ -568,10 +574,33 @@ def api_change_mods(body: Dict) -> Dict:
     elif action == "add":
         message = mods.add(entry, Path(text(body, "file")))
     elif action in ("install", "remove", "seen"):
+        if action == "install" and not entry.mods and not uninstall.is_running(entry):
+            saves.back_up(entry, "mods")
         message = {"install": mods.install, "remove": mods.remove, "seen": mods.seen_update}[action](entry)
     else:
         raise ValueError("Unknown action.")
     return {"message": message, **api_mods(body)}
+
+
+def api_saves(body: Dict) -> Dict:
+    return {"ok": True, **saves.status(get_game(body))}
+
+
+def api_change_saves(body: Dict) -> Dict:
+    """Do one thing, then report how things are now."""
+    entry, action = get_game(body), text(body, "action")
+    not_installing(entry)
+    if action == "set":
+        message = saves.configure(entry, body.get("on") is True, body.get("keep"))
+    elif action == "now":
+        message = saves.back_up_now(entry)
+    elif action in ("restore", "delete"):
+        message = {"restore": saves.restore, "delete": saves.delete}[action](entry, text(body, "id"))
+    elif action in ("add-folder", "remove-folder"):
+        message = {"add-folder": saves.add_folder, "remove-folder": saves.remove_folder}[action](entry, text(body, "folder"))
+    else:
+        raise ValueError("Unknown action.")
+    return {"message": message, **api_saves(body)}
 
 
 def api_open_mods(body: Dict) -> Dict:
@@ -719,6 +748,8 @@ POST_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
     "/api/games/uninstall": api_uninstall,
     "/api/games/init-fix": api_init_fix,
     "/api/games/controller": api_controller,
+    "/api/games/saves": api_saves,
+    "/api/games/saves/change": api_change_saves,
     "/api/games/mods": api_mods,
     "/api/games/mods/change": api_change_mods,
     "/api/games/mods/open": api_open_mods,

@@ -337,6 +337,7 @@ class GameEntry:
     extra_env: Dict[str, str] = field(default_factory=dict)
     controller: Dict[str, str] = field(default_factory=dict)  # DummyPSC settings while it runs
     mods: Dict = field(default_factory=dict)  # the mod loader, see dummylauncher_mods.py
+    backups: Dict = field(default_factory=dict)  # of saves, see dummylauncher_saves.py
     art: Dict[str, str] = field(default_factory=dict)
     prefix_initialized: bool = False
     installed_here: bool = False  # we downloaded it, so we may delete it
@@ -348,6 +349,7 @@ def default_config() -> Dict:
         "default_proton": None,
         "prefix_root": str(PREFIX_ROOT),
         "install_root": str(Path.home() / "Games"),
+        "backup_folder": str(DATA_DIR / "backups"),
         "steamgriddb_api_key": "",
         "post_install_hook": None,
         "binaries": {
@@ -1127,7 +1129,7 @@ def make_entry(
 
 
 def save_entry(entry: GameEntry) -> None:
-    """Add to the library. Re-adding a game keeps its custom arguments, environment, controller, mods and art."""
+    """Add to the library. Re-adding a game keeps its custom arguments, environment, controller, mods, backups and art."""
     ensure_dirs()
     with edit_library() as library:
         old = library.get(entry.key)
@@ -1136,6 +1138,7 @@ def save_entry(entry: GameEntry) -> None:
             entry.extra_env = entry.extra_env or old.extra_env
             entry.controller = entry.controller or old.controller
             entry.mods = entry.mods or old.mods
+            entry.backups = entry.backups or old.backups
             entry.prefix_path = old.prefix_path
             entry.prefix_initialized = old.prefix_initialized
             if old.umu_id == entry.umu_id:

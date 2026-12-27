@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import List, Optional
 
@@ -19,6 +21,7 @@ import dummylauncher_accounts as accounts
 import dummylauncher_controller as controller
 import dummylauncher_core as core
 import dummylauncher_downloads as downloads
+import dummylauncher_saves as saves
 import dummylauncher_steam as steam
 import dummylauncher_uninstall as uninstall
 
@@ -187,6 +190,8 @@ def cmd_install(args: argparse.Namespace) -> int:
         key = core.game_key(store, args.app_id)
         with core.edit_library() as library:
             library[key].installed_here = True
+            if args.backups:
+                library[key].backups = {**library[key].backups, "on": True, "keep": saves.check_keep(args.backups)}
         if not args.offline:
             print("Getting art...")
             art.pull_and_save(core.load_library()[key], cfg)
@@ -218,8 +223,25 @@ def cmd_launch(args: argparse.Namespace) -> int:
         print_run(run)
         return 0
     Path(entry.prefix_path).mkdir(parents=True, exist_ok=True)
+    if not entry.backups.get("on"):
+        with core.mark_running(entry), controller.settings_for(entry):
+            return subprocess.run(run.cmd, env=run.env, cwd=run.cwd, check=False).returncode
+    saves.before_play(entry)
+    start = time.time()
     with core.mark_running(entry), controller.settings_for(entry):
-        return subprocess.run(run.cmd, env=run.env, cwd=run.cwd, check=False).returncode
+        code = run_until_closed(run)
+    saves.after_play(entry, start)
+    return code
+
+
+def run_until_closed(run: core.RunSpec) -> int:
+    """Run a game. If Steam asks us to stop, the game is stopped, and we live on to back up its saves."""
+    proc = subprocess.Popen(run.cmd, env=run.env, cwd=run.cwd)
+    old = signal.signal(signal.SIGTERM, lambda *_: proc.terminate())
+    try:
+        return proc.wait()
+    finally:
+        signal.signal(signal.SIGTERM, old)
 
 
 def cmd_list(args: argparse.Namespace) -> int:
@@ -315,6 +337,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("app_id", help="Store app ID (Epic app name, GOG ID, Amazon product ID, itch.io game number).")
     p.add_argument("--title", default=None, help="Game title used for matching.")
     p.add_argument("--install-root", default=None, help="Override the base install folder.")
+    p.add_argument("--backups", type=int, default=0, metavar="N", help="Back up its saves after playing, and keep the last N.")
     add_register_options(p)
 
     p = command("hook", cmd_hook, "Add an already-installed game.")

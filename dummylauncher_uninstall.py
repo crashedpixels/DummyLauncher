@@ -65,7 +65,8 @@ def game_folder(entry: core.GameEntry, cfg: Dict) -> Optional[Path]:
 def _check_safe(folder: Path, entry: core.GameEntry, cfg: Dict) -> None:
     home = Path.home().resolve()
     root = Path(cfg["install_root"]).expanduser().resolve()
-    keep = [home, root, *(root / name for name in STORE_FOLDERS.values()), Path(cfg["prefix_root"]).expanduser().resolve(), core.CONFIG_DIR.resolve()]
+    keep = [home, root, *(root / name for name in STORE_FOLDERS.values()), Path(cfg["prefix_root"]).expanduser().resolve(), core.CONFIG_DIR.resolve(),
+            Path(cfg.get("backup_folder") or core.DATA_DIR).expanduser().resolve()]
     if len(folder.parts) < 3 or any(folder == k or _inside(k, folder) for k in keep):
         raise RuntimeError(f"Not deleting {folder}, because it holds more than this game.")
     for other in core.load_library().values():
