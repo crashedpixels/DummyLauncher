@@ -105,6 +105,8 @@ APP_HTML = r"""<!DOCTYPE html>
   table { width: 100%; border-collapse: collapse; } td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 
   #controller-dialog, #remove-dialog, #uninstall-dialog { width: min(460px, 94vw); }
+  #mods-dialog { width: min(600px, 94vw); } #mods-body > * + * { margin-top: 14px; } #mods-body ul { margin-bottom: 0; padding-left: 20px; } #mods-body .panel { margin-bottom: 0; } #mods-body .list { max-height: 40vh; overflow-y: auto; }
+  .note { padding: 11px 14px; border-radius: 4px; background: rgba(199,130,61,.2); }
   #controller-dialog > * + *, #remove-dialog > * + *, #uninstall-dialog > * + * { margin-top: 14px; } #controller-color { width: 64px; height: 34px; padding: 3px; }
   dialog { width: min(720px, 94vw); max-height: 86vh; padding: 20px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
   dialog::backdrop { background: rgba(0,0,0,.6); }
@@ -253,6 +255,10 @@ APP_HTML = r"""<!DOCTYPE html>
   <input type="color" id="controller-color" aria-label="Lightbar color">
   <form method="dialog" class="bar"><button class="btn">Cancel</button><button class="btn primary" value="yes">Save</button></form>
 </dialog>
+<dialog id="mods-dialog">
+  <h2 id="mods-title"></h2><div id="mods-body"></div>
+  <form method="dialog" class="bar" style="margin-top:18px"><button class="btn">Close</button></form>
+</dialog>
 <dialog id="remove-dialog">
   <h2 id="remove-title"></h2>
   <p>DummyLauncher didn't install this game, so its files and saves stay on your computer.</p>
@@ -372,6 +378,7 @@ function installedCard(g) {
         <details class="menu"><summary class="btn" aria-label="More options for ${esc(g.title)}">⋯</summary><div>
           <button class="plain" data-act="getArt" data-key="${esc(g.key)}">Update art</button>
           <button class="plain" data-act="controller" data-key="${esc(g.key)}">Controller settings</button>
+          <button class="plain" data-act="mods" data-key="${esc(g.key)}">Mods</button>
           <button class="plain" data-act="log" data-key="${esc(g.key)}">View log</button>
           ${g.umu_id ? `<button class="plain" data-act="fixFile" data-key="${esc(g.key)}">Create custom fix file</button>` : ''}
           ${g.can_uninstall ? `<button class="plain" data-act="uninstall" data-key="${esc(g.key)}">Uninstall</button>`
@@ -540,15 +547,15 @@ async function loadSetup() {
 
 // File picker. Resolves to a path, or null if cancelled.
 let picker = null;
-function pickFile(title, pick, start) {
+function pickFile(title, pick, start, kind = '') {
   $('file-title').textContent = title;
   $('use-folder').hidden = pick === 'file';
   $('file-dialog').showModal();
-  return new Promise(resolve => { picker = { pick, resolve, path: '' }; openFolder(start || ''); });
+  return new Promise(resolve => { picker = { pick, resolve, kind, path: '' }; openFolder(start || ''); });
 }
 async function openFolder(path) {
   try {
-    const r = await api('/api/browse', { path, hidden: $('file-hidden').checked });
+    const r = await api('/api/browse', { path, hidden: $('file-hidden').checked, kind: picker?.kind });
     if (!picker) return;
     picker.path = r.path;
     const join = name => (r.path === '/' ? '' : r.path) + '/' + name;
@@ -563,6 +570,45 @@ async function openFolder(path) {
 function finishPick(path) { const p = picker; picker = null; $('file-dialog').close(); p?.resolve(path); }
 $('file-dialog').addEventListener('close', () => { if (picker) finishPick(null); });
 $('file-hidden').addEventListener('change', () => openFolder(picker.path));
+
+// The mods window. M is the game's state as the app last reported it.
+let M = {};
+const ABOUT_CHEAT = m => m.anti_cheat ? `<p class="note"><b>This game uses ${esc(m.anti_cheat)}.</b> Playing it with mods can get you banned, or it may refuse to start.</p>`
+  : '<p class="note">Don\'t use mods in online games with anti-cheat. You could be banned.</p>';
+function drawMods() {
+  const m = M, body = $('mods-body');
+  const button = (act, label, more = '') => `<button class="btn ${more}" data-act="${act}">${label}</button>`;
+  if (!m.supported) body.innerHTML = '<p>Mods aren\'t supported for this game.</p><p class="muted">They work with most games made with Unity or Unreal Engine 4 and 5.</p>';
+  else if (!m.installed) body.innerHTML = `<p>${m.broken ? '<b>Mod support is damaged.</b> An update or repair of the game may have deleted part of it.'
+      : m.found ? `This game already has ${esc(m.loader)}, which loads mods.` : `This game needs ${esc(m.loader)}, a free program that loads mods.`}</p>
+    <ul class="muted"><li>You download the mods yourself, from sites like Nexus Mods${m.loader_id === 'ue4ss' ? '' : ' or Thunderstore'}.</li><li>You can turn mods off or remove this at any time.</li>
+    ${m.loader_id === 'melonloader' ? '<li>This kind of game is harder to mod, so it may not work. The first start can take several minutes.</li>' : ''}</ul>${ABOUT_CHEAT(m)}
+    <div class="bar">${button('installMods', m.broken ? 'Repair' : m.found ? 'Use it' : 'Install mod support', 'primary')}</div>`;
+  else body.innerHTML = `${m.updated ? `<div class="note"><p><b>The game was updated.</b> Some mods may need an update too. If it doesn't start, turn mods off.</p><div class="bar" style="margin-top:10px">${button('modsSeen', 'Got it')}</div></div>` : ''}
+    ${m.anti_cheat ? ABOUT_CHEAT(m) : ''}
+    <label class="check"><input type="checkbox" id="mods-on" ${m.on ? 'checked' : ''}> <b>Play with mods</b></label>
+    ${m.mods.length ? `<div class="panel list">${m.mods.map((x, i) => `<div class="row"><label class="check grow"><input type="checkbox" data-mod="${i}" ${x.on ? 'checked' : ''} ${m.on ? '' : 'disabled'}> <span class="name" title="${esc(x.name)}">${esc(x.name)}</span></label>
+      <button class="btn" data-act="deleteMod" data-id="${i}" aria-label="Delete ${esc(x.name)}">Delete</button></div>`).join('')}</div>` : '<div class="panel empty"><b>No mods yet</b><p>Download one made for this game, then add the file here.</p></div>'}
+    <div class="bar">${button('addMod', 'Add a mod…', 'primary')}${button('openMods', 'Open mods folder')}${button('removeMods', `Remove ${esc(m.loader)}`)}</div>
+    <p class="muted small">Some mods need other mods. Their page says which.</p>`;
+}
+async function changeMods(change) {
+  const key = M.key;
+  try {
+    const r = await api('/api/games/mods/change', { key, ...change });
+    if (r.message) toast(r.message);
+    if (M.key === key) M = { ...r, key };
+  } finally { if (M.key === key) drawMods(); }  // after a problem, the switches go back
+}
+$('mods-dialog').addEventListener('change', e => {
+  const box = e.target, x = M.mods?.[box.dataset.mod];
+  run(() => changeMods(x ? { action: 'switch-mod', place: x.place, name: x.name, on: box.checked } : { action: 'switch', on: box.checked }));
+});
+function sure(button, label) {  // true on the second click
+  if (button.dataset.sure) return true;
+  button.dataset.sure = '1'; button.textContent = label;
+  return false;
+}
 
 async function getArt(key) {
   const r = await api('/api/art/fetch', { key });
@@ -602,6 +648,22 @@ const ACTIONS = {
     }); };
     box.showModal();
   },
+  mods: async d => {
+    const r = await api('/api/games/mods', { key: d.key });
+    M = { ...r, key: d.key };
+    $('mods-title').textContent = `Mods for ${S.games.find(g => g.key === d.key)?.title}`;
+    drawMods();
+    $('mods-dialog').showModal();
+  },
+  installMods: async () => { if (!M.found) toast(`Installing ${M.loader}…`); await changeMods({ action: 'install' }); },
+  modsSeen: () => changeMods({ action: 'seen' }),
+  addMod: async () => {
+    const file = await pickFile('Choose the mod you downloaded', 'file', '~/Downloads', 'mods');
+    if (file) await changeMods({ action: 'add', file });
+  },
+  openMods: async () => { await api('/api/games/mods/open', { key: M.key }); },
+  deleteMod: async (d, button) => { const x = M.mods[d.id]; if (sure(button, 'Really delete?')) await changeMods({ action: 'delete-mod', place: x.place, name: x.name, on: x.on }); },
+  removeMods: async (d, button) => { if (sure(button, 'Really remove?')) await changeMods({ action: 'remove' }); },
   fixFile: async d => toast(`Your fix file is ready to edit: ${(await api('/api/games/init-fix', { key: d.key })).path}`),
   uninstall: d => {
     const box = $('uninstall-dialog'), title = S.games.find(g => g.key === d.key)?.title;
@@ -728,7 +790,7 @@ document.addEventListener('click', e => {
   const button = e.target.closest('button'), menu = e.target.closest('.menu');
   document.querySelectorAll('.menu[open]').forEach(m => { if (m !== menu || button) m.open = false; });
   if (button?.dataset.view) run(() => show(button.dataset.view));
-  else if (button?.dataset.act) run(() => ACTIONS[button.dataset.act](button.dataset), button);
+  else if (button?.dataset.act) run(() => ACTIONS[button.dataset.act](button.dataset, button), button);
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') document.querySelectorAll('.menu[open]').forEach(m => { m.open = false; m.querySelector('summary').focus(); });

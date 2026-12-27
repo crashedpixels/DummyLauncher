@@ -17,6 +17,7 @@ The screenshots use sample games with placeholder art.
 - `dummylauncher_accounts.py` — signs in to stores and lists your games.
 - `dummylauncher_downloads.py` — installs from stores that offer plain downloads, and sets up stores' own apps.
 - `dummylauncher_uninstall.py` — deletes games it installed.
+- `dummylauncher_mods.py` — installs mod loaders and mods.
 - `dummylauncher_jobs.py` — the download queue.
 - `dummylauncher_ui.py` — the web page, in the colors of SteamOS's Vapor theme.
 - `build_appimage.sh` — builds `DummyLauncher-x86_64.AppImage`.
@@ -70,6 +71,22 @@ Epic's bot check is stricter than most, so its sign-in window uses a second brow
 To delete a game, use **⋯ > Uninstall**. Its saves and settings are kept unless you tick the box. Games you added yourself can only be removed from the library; their files stay.
 
 These stores have no official public API for this, so a change on their side can break signing in or listing games until DummyLauncher is updated. How each one works comes from legendary, gogdl, nile, [Heroic](https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher), [Lutris](https://github.com/lutris/lutris) and [Playnite](https://github.com/JosefNemec/PlayniteExtensions).
+
+## Mods
+
+**⋯ > Mods** on a game installs the mod loader that fits it, then adds mods and turns them on or off. You download the mods yourself.
+
+| Game made with | Loader | Mods go in |
+|---|---|---|
+| Unity (Mono) | [BepInEx](https://github.com/BepInEx/BepInEx) 5.4.23.6 | `BepInEx/plugins` |
+| Unity (IL2CPP) | [MelonLoader](https://github.com/LavaGang/MelonLoader) 0.7.4 | `Mods` |
+| Unreal Engine 4 and 5 | [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) 3.0.1 | `Mods` beside the game's real program, and `Content/Paks/~mods` or `LogicMods` for `.pak` files |
+
+- Loaders are downloaded from their own GitHub releases when needed and checked against a known SHA-256.
+- Mods can be `.zip`, `.dll` or `.pak` files. `.7z` and `.rar` need `bsdtar`.
+- Mods that are off are moved to a folder ending in `-off`, or to `Content/Mods-off` for `.pak` files.
+- Mods only load when the game is started by DummyLauncher or its Steam shortcut.
+- Don't use mods in online games with anti-cheat. You could be banned.
 
 ## Steam shortcuts
 Games installed through DummyLauncher are added to Steam automatically. **Add DummyLauncher to Steam** in the sidebar does the same for the app itself.

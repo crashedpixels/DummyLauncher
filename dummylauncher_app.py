@@ -16,6 +16,7 @@ import json
 import mimetypes
 import os
 import secrets
+import shutil
 import subprocess
 import threading
 import urllib.parse
@@ -31,6 +32,7 @@ import dummylauncher_controller as controller
 import dummylauncher_core as core
 import dummylauncher_downloads as downloads
 import dummylauncher_jobs as jobs
+import dummylauncher_mods as mods
 import dummylauncher_steam as steam
 import dummylauncher_uninstall as uninstall
 from dummylauncher_ui import APP_HTML
@@ -444,11 +446,12 @@ def api_refresh(body: Dict) -> Dict:
 
 
 def api_browse(body: Dict) -> Dict:
-    """List a folder for the file picker: sub-folders, plus Windows programs."""
+    """List a folder for the file picker: sub-folders, plus Windows programs or mods."""
     folder = Path(text(body, "path") or Path.home()).expanduser().absolute()
     while not folder.is_dir():  # a file, or something that no longer exists
         folder = folder.parent
     show_hidden = bool(body.get("hidden"))
+    wanted = mods.MOD_FILES if text(body, "kind") == "mods" else (".exe", ".msi")
     folders, files = [], []
     try:
         children = sorted(folder.iterdir(), key=lambda p: p.name.casefold())
@@ -460,7 +463,7 @@ def api_browse(body: Dict) -> Dict:
         try:
             if child.is_dir():
                 folders.append(child.name)
-            elif child.suffix.lower() in (".exe", ".msi"):
+            elif child.suffix.lower() in wanted:
                 files.append(child.name)
         except OSError:
             continue
@@ -546,6 +549,37 @@ def api_controller(body: Dict) -> Dict:
     with core.edit_library() as library:
         library[key].controller = settings
     return {"ok": True, "message": "Saved. It's used the next time you start the game." if settings else "The controller stays as it is for this game."}
+
+
+def api_mods(body: Dict) -> Dict:
+    return {"ok": True, **mods.status(get_game(body))}
+
+
+def api_change_mods(body: Dict) -> Dict:
+    """Do one thing, then report how things are now."""
+    entry, action, on = get_game(body), text(body, "action"), body.get("on") is True
+    if any(j["key"] == entry.key and j["state"] in (jobs.WAITING, jobs.RUNNING) for j in jobs.queue.list()):
+        raise RuntimeError(f"{entry.title} is being installed. Wait for that to finish.")
+    if action in ("switch-mod", "delete-mod"):
+        change = mods.switch_mod if action == "switch-mod" else mods.delete_mod
+        message = change(entry, int(body.get("place") or 0), str(body.get("name") or ""), on)
+    elif action == "switch":
+        message = mods.switch(entry, on)
+    elif action == "add":
+        message = mods.add(entry, Path(text(body, "file")))
+    elif action in ("install", "remove", "seen"):
+        message = {"install": mods.install, "remove": mods.remove, "seen": mods.seen_update}[action](entry)
+    else:
+        raise ValueError("Unknown action.")
+    return {"message": message, **api_mods(body)}
+
+
+def api_open_mods(body: Dict) -> Dict:
+    folder = mods.mods_folder(get_game(body))
+    if not shutil.which("xdg-open"):
+        raise RuntimeError(f"Open this folder in your file manager: {folder}")
+    subprocess.Popen(["xdg-open", str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"ok": True}
 
 
 def api_fetch_art(body: Dict) -> Dict:
@@ -685,6 +719,9 @@ POST_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
     "/api/games/uninstall": api_uninstall,
     "/api/games/init-fix": api_init_fix,
     "/api/games/controller": api_controller,
+    "/api/games/mods": api_mods,
+    "/api/games/mods/change": api_change_mods,
+    "/api/games/mods/open": api_open_mods,
     "/api/games/scan-heroic": api_scan_heroic,
     "/api/steam/add-app": api_steam_add_app,
     "/api/art/fetch": api_fetch_art,

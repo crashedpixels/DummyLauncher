@@ -336,6 +336,7 @@ class GameEntry:
     launch_args: List[str] = field(default_factory=list)
     extra_env: Dict[str, str] = field(default_factory=dict)
     controller: Dict[str, str] = field(default_factory=dict)  # DummyPSC settings while it runs
+    mods: Dict = field(default_factory=dict)  # the mod loader, see dummylauncher_mods.py
     art: Dict[str, str] = field(default_factory=dict)
     prefix_initialized: bool = False
     installed_here: bool = False  # we downloaded it, so we may delete it
@@ -749,11 +750,25 @@ class RunSpec(NamedTuple):
     cwd: Optional[str]
 
 
+def dll_override(current: str, dll: str, order: str) -> str:
+    """Add a DLL to a WINEDLLOVERRIDES value such as "a,b=n;c=", replacing what it says about that DLL."""
+    rules = []
+    for rule in filter(None, (r.strip() for r in current.split(";"))):
+        names, sep, value = rule.partition("=")
+        names = ",".join(n for n in names.split(",") if n.strip().lower() not in (dll, dll + ".dll"))
+        if names:
+            rules.append(names + sep + value)
+    return ";".join([*rules, f"{dll}={order}"])
+
+
 def game_env(entry: GameEntry, cfg: Dict, steam_path: Optional[Path], disable_fixes: bool = False) -> Dict[str, str]:
-    return build_proton_env(
+    env = build_proton_env(
         entry.store, entry.prefix_path, entry.umu_id, usable_proton(entry.proton_path, cfg, steam_path), cfg,
         steam_path=steam_path, steam_appid=entry.steam_appid, extra_env=entry.extra_env, disable_fixes=disable_fixes,
     )
+    if entry.mods.get("dll"):  # with mods off, Windows' own DLL is used instead of the mod loader's
+        env["WINEDLLOVERRIDES"] = dll_override(env.get("WINEDLLOVERRIDES", ""), entry.mods["dll"], "n,b" if entry.mods.get("on") else "b")
+    return env
 
 
 def game_run(
@@ -1112,7 +1127,7 @@ def make_entry(
 
 
 def save_entry(entry: GameEntry) -> None:
-    """Add to the library. Re-adding a game keeps its custom arguments, environment, controller settings and art."""
+    """Add to the library. Re-adding a game keeps its custom arguments, environment, controller, mods and art."""
     ensure_dirs()
     with edit_library() as library:
         old = library.get(entry.key)
@@ -1120,6 +1135,7 @@ def save_entry(entry: GameEntry) -> None:
             entry.launch_args = entry.launch_args or old.launch_args
             entry.extra_env = entry.extra_env or old.extra_env
             entry.controller = entry.controller or old.controller
+            entry.mods = entry.mods or old.mods
             entry.prefix_path = old.prefix_path
             entry.prefix_initialized = old.prefix_initialized
             if old.umu_id == entry.umu_id:

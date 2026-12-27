@@ -1,5 +1,6 @@
 """Offline tests. Store tools are small fakes that copy the real tools' behaviour."""
 
+import hashlib
 import http.client
 import http.server
 import io
@@ -39,6 +40,7 @@ import dummylauncher_core as core  # noqa: E402
 import dummylauncher_accounts as accounts  # noqa: E402
 import dummylauncher_downloads as downloads  # noqa: E402
 import dummylauncher_jobs as jobs  # noqa: E402
+import dummylauncher_mods as mods  # noqa: E402
 import dummylauncher_uninstall as uninstall  # noqa: E402
 import dummylauncher_steam as steam  # noqa: E402
 
@@ -1224,6 +1226,244 @@ echo xxxxxx > "$WINEPREFIX/drive_c/windows/notepad.exe"
         self.assertEqual((found.url, found.filename), ("https://api.itch.io/uploads/4/download?download_key_id=k", "g.zip"))
 
 
+PE = {"x64": b"\x64\x86", "x86": b"\x4c\x01"}
+
+
+def program(path, arch="x64"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\0\0" + PE[arch] + bytes(100))
+    return path
+
+
+class ModTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.game = HOME / "Games/Valley"
+        self.fetched = []
+
+    def add(self, exe, folder=None):
+        self.cli("hook", "custom", str(folder or exe), "--title", "Valley", "--appid", "umu-default")
+        (self.entry,) = core.load_library().values()
+        return self.entry
+
+    def mono(self, arch="x64"):
+        write(self.game / "Valley_Data/Managed/Assembly-CSharp.dll")
+        return self.add(program(self.game / "Valley.exe", arch))
+
+    def il2cpp(self):
+        write(self.game / "GameAssembly.dll")
+        (self.game / "Valley_Data").mkdir()
+        return self.add(program(self.game / "Valley.exe"))
+
+    def unreal(self):
+        (self.game / "Valley/Content/Paks").mkdir(parents=True)
+        program(self.game / "Engine/Binaries/Win64/CrashReportClient.exe")
+        program(self.game / "Valley/Binaries/Win64/Valley-Win64-Shipping.exe")
+        self.win64 = self.game / "Valley/Binaries/Win64"
+        return self.add(program(self.game / "Valley.exe"), self.game)
+
+    def zip(self, name, *files):
+        path = HOME / "Downloads" / name
+        path.parent.mkdir(exist_ok=True)
+        with zipfile.ZipFile(path, "w") as z:
+            for file in files:
+                z.writestr(file, f"new {file}")
+        return path
+
+    def install(self):
+        """With a small archive laid out like the real one, and an extra file that mustn't be installed."""
+        found = mods.detect(self.entry)[0]
+        loader = mods.LOADERS[found.loader]
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as z:
+            for name in (*loader.own, "changelog.txt"):
+                z.writestr(name if "." in name.rsplit("/", 1)[-1][1:] else name + "/x.dll", "loader")
+        data = data.getvalue()
+        self.fetched.append(loader.downloads[found.arch][0])
+        fake = {found.arch: ("https://example.com/x.zip", hashlib.sha256(data).hexdigest())}
+        with mock.patch.dict(mods.LOADERS, {found.loader: loader._replace(downloads=fake)}), \
+                mock.patch.object(core, "http_open", return_value=io.BytesIO(data)):
+            mods.install(self.entry)
+        self.entry = core.load_library()[self.entry.key]
+
+    def names(self):
+        return [(m["name"], m["on"]) for m in mods.status(self.entry)["mods"]]
+
+    def overrides(self):
+        return core.game_env(core.load_library()[self.entry.key], core.load_config(), None).get("WINEDLLOVERRIDES")
+
+    def test_the_right_loader_is_chosen(self):
+        self.mono("x86")
+        found = mods.detect(self.entry)[0]
+        self.assertEqual((found.loader, found.folder, found.arch), ("bepinex", self.game, "x86"))
+        shutil.rmtree(self.game)
+        self.il2cpp()
+        self.assertEqual(mods.detect(self.entry)[0].loader, "melonloader")
+        shutil.rmtree(self.game)
+        self.unreal()
+        found = mods.detect(self.entry)[0]
+        self.assertEqual((found.loader, found.folder), ("ue4ss", self.win64))
+
+    def test_other_games_are_not_supported(self):
+        self.add(program(self.game / "Valley.exe"))
+        self.assertEqual(mods.status(self.entry), {"supported": False})
+        with self.assertRaisesRegex(RuntimeError, "aren't supported"):
+            mods.install(self.entry)
+
+    def test_anti_cheat_is_noticed(self):
+        self.unreal()
+        self.assertEqual(mods.status(self.entry)["anti_cheat"], "")
+        write(self.game / "EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe")
+        self.assertEqual(mods.status(self.entry)["anti_cheat"], "Easy Anti-Cheat")
+
+    def test_install_switch_remove(self):
+        self.mono()
+        write(self.game / "changelog.txt", "the game's own")
+        self.assertIsNone(self.overrides())
+        self.install()
+        self.assertTrue((self.game / "BepInEx/core/x.dll").is_file())
+        self.assertEqual((self.game / "changelog.txt").read_text(), "the game's own")
+        self.assertEqual(self.overrides(), "winhttp=n,b")
+        mods.switch(self.entry, False)
+        self.assertEqual(self.overrides(), "winhttp=b")
+        mods.add(self.entry, self.zip("Trees.zip", "Trees.dll"))
+        mods.remove(self.entry)
+        self.assertFalse((self.game / "winhttp.dll").exists())
+        self.assertTrue((self.game / "BepInEx/plugins/Trees/Trees.dll").is_file())  # it's the user's
+        self.assertIsNone(self.overrides())
+        self.assertEqual(sorted(p.name for p in self.game.iterdir()), ["BepInEx", "Valley.exe", "Valley_Data", "changelog.txt"])
+
+    def test_other_overrides_are_kept(self):
+        for before, after in (("", "winhttp=n,b"), ("dxgi=n;d3d11=", "dxgi=n;d3d11=;winhttp=n,b"),
+                              ("winhttp,dxgi=b", "dxgi=b;winhttp=n,b"), ("WinHTTP.dll=b", "winhttp=n,b")):
+            self.assertEqual(core.dll_override(before, "winhttp", "n,b"), after)
+
+    def test_files_of_others_are_not_overwritten(self):
+        self.mono()
+        write(self.game / "winhttp.dll", "another tool")
+        with self.assertRaisesRegex(RuntimeError, "already there"):
+            self.install()
+        self.assertEqual((self.game / "winhttp.dll").read_text(), "another tool")
+        self.assertFalse((self.game / "BepInEx").exists())
+
+    def test_damaged_download(self):
+        self.mono()
+        with mock.patch.object(core, "http_open", return_value=io.BytesIO(b"not it")), self.assertRaisesRegex(RuntimeError, "damaged"):
+            mods.install(self.entry)
+        self.assertEqual(mods.status(self.entry)["installed"], False)
+
+    def test_set_up_by_hand_or_broken(self):
+        self.mono()
+        self.install()
+        self.cli("hook", "custom", str(self.game / "Valley.exe"), "--title", "Valley", "--appid", "umu-default")
+        self.assertTrue(core.load_library()[self.entry.key].mods)  # adding it again keeps this
+        with core.edit_library() as library:
+            library[self.entry.key].mods = {}
+        self.entry = core.load_library()[self.entry.key]
+        self.assertTrue(mods.status(self.entry)["found"])
+        mods.install(self.entry)  # nothing to download
+        self.assertTrue(mods.status(self.entry)["installed"])
+        (self.game / "winhttp.dll").unlink()
+        self.assertTrue(mods.status(self.entry)["broken"])
+        self.install()
+        self.assertTrue(mods.status(self.entry)["installed"])
+
+    def test_game_update_is_noticed(self):
+        self.mono()
+        self.install()
+        self.assertFalse(mods.status(self.entry)["updated"])
+        write(self.game / "Valley_Data/Managed/Assembly-CSharp.dll", "newer")
+        self.assertTrue(mods.status(self.entry)["updated"])
+        mods.seen_update(self.entry)
+        self.assertFalse(mods.status(self.entry)["updated"])
+
+    def test_bepinex_mods(self):
+        self.mono()
+        self.install()
+        plugins = self.game / "BepInEx/plugins"
+        mods.add(self.entry, self.zip("Ann-Trees-1.2.0.zip", "manifest.json", "icon.png", "plugins/Trees.dll", "config/trees.cfg"))
+        self.assertTrue((plugins / "Ann-Trees/Trees.dll").is_file())
+        write(self.game / "BepInEx/config/trees.cfg", "mine")
+        mods.add(self.entry, self.zip("Ann-Trees-1.3.0.zip", "Trees2.dll", "config/trees.cfg"))  # replaces 1.2.0
+        self.assertEqual([p.name for p in plugins.iterdir()], ["Ann-Trees"])
+        self.assertFalse((plugins / "Ann-Trees/Trees.dll").exists())
+        mods.add(self.entry, self.zip("Birds-12-1-0-1700000000.zip", "BepInEx/Plugins/birds.dll", "BepInEx/config/trees.cfg", "BepInEx/core/x.dll", "winhttp.dll"))
+        self.assertEqual((self.game / "BepInEx/config/trees.cfg").read_text(), "mine")
+        self.assertEqual((self.game / "BepInEx/core/x.dll").read_text(), "loader")
+        self.assertEqual((self.game / "winhttp.dll").read_text(), "loader")
+        mods.add(self.entry, write(HOME / "Downloads/Fish.dll"))
+        self.assertEqual(self.names(), [("Ann-Trees", True), ("birds", True), ("Fish", True)])
+        mods.switch_mod(self.entry, 0, "birds", False)
+        self.assertFalse((plugins / "birds.dll").exists())
+        self.assertIn(("birds", False), self.names())
+        mods.switch_mod(self.entry, 0, "birds", True)
+        self.assertTrue((plugins / "birds.dll").is_file())
+        mods.delete_mod(self.entry, 0, "Ann-Trees", True)
+        self.assertEqual(self.names(), [("birds", True), ("Fish", True)])
+
+    def test_melonloader_mods(self):
+        self.il2cpp()
+        self.install()
+        mods.add(self.entry, self.zip("Loose.zip", "readme.txt", "inner/Loose.dll"))
+        mods.add(self.entry, self.zip("Laid.zip", "Mods/Laid.dll", "UserLibs/lib.dll", "MelonLoader/net6/x.dll"))
+        self.assertEqual(self.names(), [("Laid", True), ("Loose", True)])
+        self.assertTrue((self.game / "UserLibs/lib.dll").is_file())
+        self.assertFalse((self.game / "MelonLoader/net6").exists())
+
+    def test_ue4ss_mods(self):
+        self.unreal()
+        self.install()
+        self.assertEqual(self.names(), [])  # not the ones that come with it
+        self.assertEqual(self.overrides(), "dwmapi=n,b")
+        paks = self.game / "Valley/Content/Paks"
+        mods.add(self.entry, self.zip("Fly.zip", "ue4ss/Mods/Fly/Scripts/main.lua", "ue4ss/Mods/Keybinds/Scripts/main.lua"))
+        self.assertTrue((self.win64 / "Mods/Fly/enabled.txt").is_file())
+        self.assertEqual((self.win64 / "Mods/Keybinds/x.dll").read_text(), "loader")
+        mods.add(self.entry, self.zip("Map.zip", "LogicMods/Map.pak", "LogicMods/Map.ucas"))
+        for ext in ("pak", "utoc", "txt"):
+            write(HOME / f"Downloads/Skin_P.{ext}")
+        mods.add(self.entry, HOME / "Downloads/Skin_P.pak")
+        self.assertEqual(sorted(p.name for p in (paks / "~mods").iterdir()), ["Skin_P.pak", "Skin_P.utoc"])
+        self.assertEqual(self.names(), [("Fly", True), ("Map", True), ("Skin_P", True)])
+        mods.switch_mod(self.entry, 2, "Map", False)
+        self.assertEqual(sorted(str(p.relative_to(paks)) for p in paks.rglob("*.*")), ["~mods/Skin_P.pak", "~mods/Skin_P.utoc"])
+        self.assertIn(("Map", False), self.names())
+
+    def test_bad_files(self):
+        self.mono()
+        with self.assertRaisesRegex(RuntimeError, "Install mod support first"):
+            mods.add(self.entry, self.zip("a.zip", "a.dll"))
+        self.install()
+        files = ((self.zip("b.zip", "../../evil.dll"), "unsafe"), (self.zip("c.zip", "..\\evil.dll"), "unsafe"),
+                 (self.zip("d.zip", "readme.txt"), "doesn't look like"), (write(HOME / "Downloads/e.zip", "nonsense"), "Couldn't open"))
+        before = sorted(HOME.rglob("*"))
+        for path, problem in files:
+            with self.assertRaisesRegex(RuntimeError, problem):
+                mods.add(self.entry, path)
+        self.assertEqual(sorted(HOME.rglob("*")), before)
+        for name in ("../core/x", "../../Valley"):
+            with self.assertRaisesRegex(RuntimeError, "isn't there"):
+                mods.delete_mod(self.entry, 0, name, True)
+
+    def test_not_while_the_game_runs(self):
+        self.mono()
+        self.install()
+        with mock.patch.object(uninstall, "is_running", return_value=True), self.assertRaisesRegex(RuntimeError, "is running"):
+            mods.remove(self.entry)
+
+    def test_requests_from_the_page(self):
+        self.mono()
+        self.install()
+        mods.add(self.entry, self.zip("Trees.zip", "Trees.dll"))
+        key = self.entry.key
+        reply = app.api_change_mods({"key": key, "action": "switch-mod", "place": 0, "name": "Trees", "on": False})
+        self.assertEqual((reply["mods"], reply["message"]), ([{"place": 0, "name": "Trees", "on": False}], "Trees is off."))
+        self.assertFalse(app.api_change_mods({"key": key, "action": "switch", "on": False})["on"])
+        with self.assertRaises(ValueError):
+            app.api_change_mods({"key": key, "action": "other"})
+        self.assertEqual(app.api_browse({"path": str(HOME / "Downloads"), "kind": "mods"})["files"], ["Trees.zip"])
+
+
 class PageTest(Base):
     def test_browse(self):
         for name in ("sub/x", "game.EXE", "setup.msi", "notes.txt", ".hidden/x"):
@@ -1234,7 +1474,7 @@ class PageTest(Base):
         self.assertEqual(app.api_browse({"path": str(HOME / "gone/deeper")})["path"], str(HOME))
 
     def test_every_button_works(self):
-        used = set(re.findall(r'data-act="(\w+)"', app.APP_HTML)) | set(re.findall(r"\bact\('(\w+)'", app.APP_HTML))
+        used = set(re.findall(r'data-act="(\w+)"', app.APP_HTML)) | set(re.findall(r"\b(?:act|button)\('(\w+)'", app.APP_HTML))
         defined = set(re.findall(r"^  (\w+): ", app.APP_HTML.split("const ACTIONS = {")[1], re.M))
         self.assertEqual(used - defined, set())
         routes = {*app.GET_ROUTES, *app.POST_ROUTES, "/api/quit"}
