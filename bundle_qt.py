@@ -12,7 +12,7 @@ from pathlib import Path
 
 MODULES = {"QtCore", "QtDBus", "QtGui", "QtNetwork", "QtPrintSupport", "QtWebChannel", "QtWebEngineCore", "QtWebEngineWidgets", "QtWidgets"}
 PLUGINS = {
-    "platforms": {"libqxcb.so", "libqwayland.so"},
+    "platforms": {"libqxcb.so", "libqwayland.so", "libqoffscreen.so"},
     "platforminputcontexts": None,  # None: everything in the folder
     "xcbglintegrations": None,
     "wayland-decoration-client": None,

@@ -48,6 +48,7 @@ jobs:
             ./DummyLauncher-x86_64.AppImage & app=$!
             timeout 60 xdotool search --sync --onlyvisible --name "^DummyLauncher$"
             sleep 3; kill -0 "$app"'
+          build_appimage/DummyLauncher.AppDir/usr/python/bin/python3 -Bs tests/test_dummylauncher.py ArtworkTests
           timeout 60 xvfb-run -a build_appimage/DummyLauncher.AppDir/usr/python/bin/python3 -BEs \
             tests/check_signin_window.py build_appimage/DummyLauncher.AppDir/usr/bin
 

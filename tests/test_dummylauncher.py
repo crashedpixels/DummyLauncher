@@ -3,12 +3,14 @@
 import hashlib
 import http.client
 import http.server
+import importlib.util
 import io
 import json
 import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -670,6 +672,41 @@ class ArtTests(SteamTests):
         entry = self.add_portal()
         app.api_fetch_art({"key": entry.key})
         self.assertFalse((self.config / "grid").exists())
+
+
+class ArtworkTests(SteamTests):
+    """Drawn placeholder art. Needs Qt, so the build also runs these with the AppImage's own Python."""
+
+    def setUp(self):
+        super().setUp()
+        if not importlib.util.find_spec("PySide6"):
+            self.skipTest("needs PySide6")
+
+    def test_every_slot_is_drawn(self):
+        titles = ["Portal", "", "   ", "ペルソナ5", "W" * 90, "A very long title that goes on " * 6]
+        for title in titles:
+            for slot, size in steam.ART_SIZES.items():
+                data = steam.make_placeholder(slot, title)
+                self.assertIn(steam.DESIGN_TAG, data[:200])
+                if slot != "_logo":
+                    self.assertEqual(struct.unpack(">II", data[16:24]), size)
+                else:
+                    self.assertLessEqual(struct.unpack(">II", data[16:24])[0], size[0] + 8)
+
+    def test_old_placeholders_are_redrawn_but_not_the_users_art(self):
+        self.install()
+        steam.add_to_steam(steam.APP_KEY)
+        self.steam_open.return_value = True
+        grid = self.config / "grid"
+        for path in grid.iterdir():
+            path.write_bytes(steam.tag_png(PNG + bytes(25), steam.PLACEHOLDER_TAG))
+        mine = grid / f"{steam.shortcut_appid('egs:app')}p.png"
+        mine.write_bytes(b"mine")
+        before = self.vdf.read_bytes()
+        self.assertTrue(steam.renew_placeholders())
+        self.assertEqual(mine.read_bytes(), b"mine")
+        self.assertEqual([p.name for p in grid.iterdir() if p != mine and steam.DESIGN_TAG not in p.read_bytes()[:200]], [])
+        self.assertEqual((len(list(grid.iterdir())), self.vdf.read_bytes()), (10, before))
 
 
 class ServerTests(Base):

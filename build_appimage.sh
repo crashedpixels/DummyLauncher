@@ -22,7 +22,7 @@ ARCH="$(uname -m)"
 BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build_appimage}"
 APPDIR="${BUILD_DIR}/${APP_NAME}.AppDir"
 OUT_APPIMAGE="${SCRIPT_DIR}/${APP_NAME}-${ARCH}.AppImage"
-SOURCES=(dummylauncher_app.py dummylauncher.py dummylauncher_core.py dummylauncher_steam.py dummylauncher_art.py dummylauncher_accounts.py dummylauncher_controller.py dummylauncher_downloads.py dummylauncher_jobs.py dummylauncher_mods.py dummylauncher_saves.py dummylauncher_uninstall.py dummylauncher_ui.py dummylauncher_window.py)
+SOURCES=(dummylauncher_app.py dummylauncher.py dummylauncher_core.py dummylauncher_steam.py dummylauncher_art.py dummylauncher_artwork.py dummylauncher_accounts.py dummylauncher_controller.py dummylauncher_downloads.py dummylauncher_jobs.py dummylauncher_mods.py dummylauncher_saves.py dummylauncher_uninstall.py dummylauncher_ui.py dummylauncher_window.py)
 GOGDL_VERSION=1.4.1
 GOGDL_SHA256=685d550ee0ccc509e368da375822a44226206ffe39c5ed1bb8967014aab3dd2c
 NILE_VERSION=1.2.0
@@ -59,6 +59,7 @@ mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/s
 for src in "${SOURCES[@]}"; do
   cp "${SCRIPT_DIR}/${src}" "${APPDIR}/usr/bin/${src}"
 done
+cp -r "${SCRIPT_DIR}/fonts" "${APPDIR}/usr/bin/"
 chmod 755 "${APPDIR}/usr/bin/dummylauncher_app.py" "${APPDIR}/usr/bin/dummylauncher.py"
 
 echo "==> Adding Python and Qt ..."

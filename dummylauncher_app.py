@@ -646,9 +646,10 @@ def api_steam_add_app(body: Dict) -> Dict:
 
 def flush_steam_queue(stop: threading.Event) -> None:
     """Add waiting Steam shortcuts once the user closes Steam."""
-    last_error = ""
+    last_error, renewed = "", False
     while not stop.wait(4):
         try:
+            renewed = renewed or steam.renew_placeholders()
             steam.flush_pending()
             last_error = ""
         except Exception as exc:  # keep trying; the queue is kept

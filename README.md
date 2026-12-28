@@ -103,7 +103,7 @@ Off unless you turn them on, when installing a game or later under **⋯ > Saves
 Games installed through DummyLauncher are added to Steam automatically. **Add DummyLauncher to Steam** in the sidebar does the same for the app itself.
 
 - Steam must be closed while its shortcut list is changed. If it's open, the shortcut waits and is added when you exit Steam with DummyLauncher running.
-- Cover, banner, background, logo and icon use the game's art (see below), with a generated placeholder for anything missing. Art you set yourself in Steam is never replaced.
+- Cover, banner, background, logo and icon use the game's art (see below), with a drawn placeholder showing the title for anything missing. Art you set yourself in Steam is never replaced.
 - **⋯ > Update art** on a game also replaces placeholders on a game that's already in Steam. Restart Steam to see the change.
 - They go to the account that last signed in to Steam. The previous list is kept as `shortcuts.vdf.dummylauncher.bak`.
 - Shortcuts point at DummyLauncher's current location. If you move it, click the button or install again to update them.
@@ -121,6 +121,7 @@ Optional: if you prefer SteamGridDB's community art, add a free key under **Sett
 The AppImage needs no other software. It includes these open-source tools:
 - [legendary](https://github.com/derrod/legendary) (Epic), [gogdl](https://github.com/Heroic-Games-Launcher/heroic-gogdl) (GOG) and [nile](https://github.com/imLinguin/nile) (Amazon)
 - [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher), which runs games with their fixes. It downloads Proton the first time you play a game, unless you already have GE-Proton or Steam's Proton.
+- [Barlow](https://github.com/jpt/barlow), the font on placeholder art, under the SIL Open Font License (`fonts/OFL.txt`)
 - [WebKitGTK](https://webkitgtk.org), which shows Epic's sign-in page
 
 From source, install the first four yourself; Epic sign-in then uses your web browser. To use a different copy, set its path under `binaries` in `config.json`.

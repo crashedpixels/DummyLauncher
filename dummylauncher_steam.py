@@ -15,7 +15,6 @@ import shutil
 import struct
 import sys
 import tempfile
-import unicodedata
 import zlib
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
@@ -169,22 +168,13 @@ def steam_config_dir(cfg: Dict) -> Path:
 # Shortcut art: the game's own where we have it, generated placeholders elsewhere
 # ---------------------------------------------------------------------------
 
-# 5x7 letters, one byte per column, lowest bit at the top
-FONT = {c: bytes.fromhex(h) for c, h in (pair.split("=") for pair in """
-0=3e5149453e 1=00427f4000 2=4261514946 3=2141454b31 4=1814127f10 5=2745454539 6=3c4a494930 7=0171090503
-8=3649494936 9=064949291e A=7e1111117e B=7f49494936 C=3e41414122 D=7f4141221c E=7f49494941 F=7f09090901
-G=3e4149497a H=7f0808087f I=00417f4100 J=2040413f01 K=7f08142241 L=7f40404040 M=7f020c027f N=7f0408107f
-O=3e4141413e P=7f09090906 Q=3e4151215e R=7f09192946 S=4649494931 T=01017f0101 U=3f4040403f V=1f2040201f
-W=3f4038403f X=6314081463 Y=0708700807 Z=6151494543 :=0036360000 -=0808080808 .=0060600000 !=00005f0000
-'=0000070000 &=3649552250 +=08083e0808 ?=0201510906
-""".split())}
-ACCENTS = [(85, 161, 205), (126, 166, 75), (199, 130, 61), (155, 89, 182), (218, 68, 83), (171, 207, 228)]  # Vapor
-PLACEHOLDER_TAG = b"Software\0ProtonHook placeholder"
+PLACEHOLDER_TAG = b"Software\0ProtonHook placeholder"  # early designs, and ones drawn without Qt: replaced when possible
+DESIGN_TAG = b"Software\0DummyLauncher placeholder 2"  # raise the number when the design changes
 Color = Tuple[int, int, int]
 
 
 class Canvas:
-    """Just enough drawing for a gradient, an emblem and some text."""
+    """Just enough drawing for simple shapes without Qt."""
 
     def __init__(self, width: int, height: int, top: Color, bottom: Color, transparent: bool = False) -> None:
         self.w, self.h = width, height
@@ -200,43 +190,13 @@ class Canvas:
         if 0 <= y < self.h and a < b:
             self.rows[y][a * 4:b * 4] = (self.bg[y] if color is None else bytes((*color, 255))) * (b - a)
 
-    def emblem(self, cx: float, cy: float, r: float, color: Color) -> None:
+    def disc(self, cx: float, cy: float, r: float, color: Color, quarters: bool = False) -> None:
+        """A filled circle, or just its top left and bottom right quarters."""
         for y in range(int(cy - r), int(cy + r) + 1):
             dy = y + 0.5 - cy
-            for radius, fill in ((r, color), (r * 0.78, None)):
-                if abs(dy) < radius:
-                    half = (radius ** 2 - dy ** 2) ** 0.5
-                    self.span(y, cx - half, cx + half, fill)
-            if abs(dy) < r * 0.42:
-                self.span(y, cx - r * 0.24, cx - r * 0.24 + (1 - abs(dy) / (r * 0.42)) * r * 0.72, color)
-
-    def text(self, title: str, cx: float, cy: float, max_w: float, max_h: float) -> bool:
-        plain = unicodedata.normalize("NFKD", title).upper().replace("’", "'")
-        words = "".join(c if c in FONT or c == " " else "" for c in plain).split()
-        if not words:
-            return False
-        for scale in range(24, 0, -1):  # largest size that fits
-            per_line = max(1, int((max_w + scale) // (6 * scale)))
-            lines = [""]
-            for word in words:
-                joined = f"{lines[-1]} {word}".strip()
-                if len(joined) <= per_line or not lines[-1]:
-                    lines[-1] = joined
-                else:
-                    lines.append(word)
-            if max(map(len, lines)) <= per_line and len(lines) * 10 * scale - 3 * scale <= max_h:
-                break
-        top = cy - (len(lines) * 10 - 3) * scale / 2
-        for n, line in enumerate(lines):
-            left = cx - (len(line) * 6 - 1) * scale / 2
-            for i, char in enumerate(line):
-                for col, bits in enumerate(FONT.get(char, b"")):
-                    for row in range(7):
-                        if bits >> row & 1:
-                            x, y = left + (i * 6 + col) * scale, int(top + (n * 10 + row) * scale)
-                            for dy in range(scale):
-                                self.span(y + dy, x, x + scale, (240, 244, 250))
-        return True
+            if abs(dy) < r:
+                half = (r ** 2 - dy ** 2) ** 0.5
+                self.span(y, cx if quarters and dy > 0 else cx - half, cx if quarters and dy < 0 else cx + half, color)
 
     def png(self) -> bytes:
         def chunk(kind: bytes, data: bytes) -> bytes:
@@ -244,7 +204,7 @@ class Canvas:
 
         pixels = b"".join(b"\0" + row for row in self.rows)
         return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", self.w, self.h, 8, 6, 0, 0, 0))
-                + chunk(b"tEXt", PLACEHOLDER_TAG) + chunk(b"IDAT", zlib.compress(pixels, 6)) + chunk(b"IEND", b""))
+                + chunk(b"IDAT", zlib.compress(pixels, 6)) + chunk(b"IEND", b""))
 
 
 # Steam's art slots: file name suffix -> size
@@ -254,25 +214,35 @@ ART_SIZES = {"p": (600, 900), "": (920, 430), "_hero": (1920, 620), "_logo": (64
 ART_KINDS = {"p": "cover", "": "header", "_hero": "hero", "_logo": "logo", "_icon": "icon"}
 
 
-def make_placeholder(slot: str, title: str) -> bytes:
+def make_placeholder(slot: str, title: str, is_app: bool = False) -> bytes:
     """PNG for one of Steam's art slots."""
+    if slot == "_icon" and is_app:
+        return tag_png(app_icon(), DESIGN_TAG)
+    try:
+        import dummylauncher_artwork as artwork
+        if artwork.available():
+            return tag_png(artwork.draw(slot, ART_SIZES[slot], title, is_app), DESIGN_TAG)
+    except ImportError:
+        pass  # run from source without Qt
     w, h = ART_SIZES[slot]
-    accent = ACCENTS[zlib.crc32(title.encode("utf-8", "replace")) % len(ACCENTS)]
-    top: Color = tuple(20 + c // 5 for c in accent)  # type: ignore[assignment]
-    canvas = Canvas(w, h, top, (21, 28, 35), transparent=slot == "_logo")
-    if slot == "p":
-        canvas.emblem(w / 2, 290, 130, accent)
-        canvas.text(title, w / 2, 660, 520, 340)
-    elif slot == "":
-        canvas.emblem(170, h / 2, 105, accent)
-        canvas.text(title, 600, h / 2, 560, 330)
-    elif slot == "_hero":  # Steam draws the logo on top, so no title here
-        canvas.emblem(w * 0.76, h / 2, 210, tuple(c // 2 for c in accent))  # type: ignore[arg-type]
-    elif slot == "_icon":
-        canvas.emblem(w / 2, h / 2, 105, accent)
-    elif not canvas.text(title, w / 2, h / 2, 620, 280):
-        canvas.emblem(w / 2, h / 2, 130, accent)
-    return canvas.png()
+    ground, shape = ((17, 18, 20), (242, 194, 27)) if is_app else ((36, 39, 44), (80, 86, 92))
+    canvas = Canvas(w, h, ground, ground, transparent=slot == "_logo")
+    r = min(w, h) * 0.36
+    canvas.disc(w / 2, h / 2, r, shape)
+    canvas.disc(w / 2, h / 2, r * 0.9, ground, quarters=True)
+    return tag_png(canvas.png(), PLACEHOLDER_TAG)
+
+
+def tag_png(data: bytes, tag: bytes) -> bytes:
+    """Mark a PNG as ours, right after its 33-byte header, so that it can be replaced later."""
+    chunk = b"tEXt" + tag
+    return data[:33] + struct.pack(">I", len(tag)) + chunk + struct.pack(">I", zlib.crc32(chunk)) + data[33:]
+
+
+def is_placeholder(path: Path) -> bool:
+    with path.open("rb") as f:
+        start = f.read(200)
+    return PLACEHOLDER_TAG in start or DESIGN_TAG in start
 
 
 def app_icon() -> bytes:
@@ -280,20 +250,15 @@ def app_icon() -> bytes:
     size, black, yellow = 512, (17, 18, 20), (242, 194, 27)
     canvas, mid = Canvas(size, size, black, black, transparent=True), size / 2
     for y in range(size):
-        dy = y + 0.5 - mid
-        edge = max(0.0, abs(dy) - (mid - 104))  # rounded corners
+        edge = max(0.0, abs(y + 0.5 - mid) - (mid - 104))  # rounded corners
         inset = 104 - (104 ** 2 - edge ** 2) ** 0.5
         canvas.span(y, inset, size - inset, black)
-        if abs(dy) < 204:
-            half = (204 ** 2 - dy ** 2) ** 0.5
-            canvas.span(y, mid - half, mid + half, yellow)
-        if abs(dy) < 184:  # black quarters: top left and bottom right
-            half = (184 ** 2 - dy ** 2) ** 0.5
-            canvas.span(y, *((mid - half, mid) if dy < 0 else (mid, mid + half)), black)
+    canvas.disc(mid, mid, 204, yellow)
+    canvas.disc(mid, mid, 184, black, quarters=True)
     return canvas.png()
 
 
-def write_art(grid: Path, appid: int, title: str, images: Dict[str, Path]) -> Path:
+def write_art(grid: Path, appid: int, title: str, images: Dict[str, Path], is_app: bool = False) -> Path:
     """
     Fill every art slot. Only empty slots and our placeholders are written, so
     art the user chose is never replaced. Returns the icon's path.
@@ -302,14 +267,14 @@ def write_art(grid: Path, appid: int, title: str, images: Dict[str, Path]) -> Pa
     for slot in ART_SIZES:
         path = grid / f"{appid}{slot}.png"
         others = [path.with_suffix(ext) for ext in (".png", ".jpg", ".jpeg", ".webp")]
-        if all(not p.exists() or PLACEHOLDER_TAG in p.read_bytes()[:200] for p in others):
+        if all(not p.exists() or is_placeholder(p) for p in others):
             image = images.get(ART_KINDS[slot])
             if image and image.suffix in (".png", ".jpg"):
                 shutil.copyfile(image, path.with_suffix(image.suffix))
                 if image.suffix != ".png":  # don't leave a placeholder beside it
                     path.unlink(missing_ok=True)
             else:
-                path.write_bytes(make_placeholder(slot, title))
+                path.write_bytes(make_placeholder(slot, title, is_app))
     return next((p for p in grid.glob(f"{appid}_icon.*")), grid / f"{appid}_icon.png")
 
 
@@ -362,13 +327,37 @@ def refresh_art(entry: core.GameEntry) -> None:
         write_art(config_dir / "grid", appid, entry.title, art.cached_files(entry))
 
 
+def renew_placeholders() -> bool:
+    """
+    Redraw older placeholders of games already in Steam, and of DummyLauncher itself.
+    Safe while Steam is running. False means to try again once the window is ready.
+    """
+    try:
+        import dummylauncher_artwork as artwork
+        config_dir = steam_config_dir(core.load_config())
+    except (ImportError, RuntimeError):
+        return True  # no Qt to draw better ones with, or no Steam
+    grid = config_dir / "grid"
+    if not grid.is_dir():
+        return True
+    if not artwork.available():
+        return False
+    for key in [APP_KEY, *core.load_library()]:
+        appid = shortcut_appid(key)
+        old = [p for p in grid.glob(f"{appid}*.png") if PLACEHOLDER_TAG in p.read_bytes()[:200]]
+        item = make_shortcut(key) if old else None
+        if item:
+            write_art(grid, appid, item.title, item.images, key == APP_KEY)
+    return True
+
+
 def write_shortcut(config_dir: Path, item: Shortcut) -> None:
     path = config_dir / "shortcuts.vdf"
     root = read_shortcuts(path)
     shortcuts: Node = get_field(root, "shortcuts")
     appid = shortcut_appid(item.key)
     raw_id = struct.pack("<I", appid)
-    icon = write_art(config_dir / "grid", appid, item.title, item.images)
+    icon = write_art(config_dir / "grid", appid, item.title, item.images, item.key == APP_KEY)
 
     def quote(arg: str) -> str:
         return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
