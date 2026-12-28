@@ -693,6 +693,20 @@ class ArtworkTests(SteamTests):
                 else:
                     self.assertLessEqual(struct.unpack(">II", data[16:24])[0], size[0] + 8)
 
+    def test_library_shows_the_same_cover_as_steam(self):
+        steam.make_placeholder("p", "x")  # makes the Qt application, as the window does
+        server = app.DummyLauncherServer(0)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), thread.join()))
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=20)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/api/placeholder?title=Alan%20Wake%20%26%20Co")
+        resp = conn.getresponse()
+        self.assertEqual((resp.status, resp.headers["Content-Type"]), (200, "image/png"))
+        self.assertEqual(steam.tag_png(resp.read(), steam.DESIGN_TAG), steam.make_placeholder("p", "Alan Wake & Co"))
+
     def test_old_placeholders_are_redrawn_but_not_the_users_art(self):
         self.install()
         steam.add_to_steam(steam.APP_KEY)

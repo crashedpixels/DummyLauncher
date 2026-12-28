@@ -103,7 +103,7 @@ Off unless you turn them on, when installing a game or later under **⋯ > Saves
 Games installed through DummyLauncher are added to Steam automatically. **Add DummyLauncher to Steam** in the sidebar does the same for the app itself.
 
 - Steam must be closed while its shortcut list is changed. If it's open, the shortcut waits and is added when you exit Steam with DummyLauncher running.
-- Cover, banner, background, logo and icon use the game's art (see below), with a drawn placeholder showing the title for anything missing. Art you set yourself in Steam is never replaced.
+- Cover, banner, background, logo and icon use the game's art (see below), with a drawn placeholder showing the title for anything missing, the same one as in the library. Art you set yourself in Steam is never replaced.
 - **⋯ > Update art** on a game also replaces placeholders on a game that's already in Steam. Restart Steam to see the change.
 - They go to the account that last signed in to Steam. The previous list is kept as `shortcuts.vdf.dummylauncher.bak`.
 - Shortcuts point at DummyLauncher's current location. If you move it, click the button or install again to update them.

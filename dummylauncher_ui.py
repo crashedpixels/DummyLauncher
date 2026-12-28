@@ -70,8 +70,8 @@ APP_HTML = r"""<!DOCTYPE html>
   details.more > summary { cursor: pointer; color: var(--muted); } details.more[open] > summary { margin-bottom: 14px; }
 
   .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 18px; }
-  .cover { flex: 1; min-height: 0; border-radius: 5px 5px 0 0; overflow: hidden; background: var(--bg-alt); display: grid; place-items: center; font-size: 34px; font-weight: 700; color: var(--muted); }
-  .cover img { width: 100%; height: 100%; object-fit: cover; }
+  .cover { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); border-radius: 5px 5px 0 0; overflow: hidden; background: var(--bg-alt); display: grid; place-items: center; font-size: 34px; font-weight: 700; color: var(--muted); }
+  .cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; } .cover .drawn { object-position: bottom; }  /* keeps the title when Play appears */
   .game { display: flex; flex-direction: column; aspect-ratio: 200/358; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
   .game:hover, .game:focus-within { border-color: var(--accent); }
   .from { display: flex; align-items: center; gap: 7px; } .from i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
@@ -379,13 +379,15 @@ function drawStoreNav() {
 const store = id => S.stores.find(s => s.id === id);
 const img = (url, name) => url ? `<img src="${esc(url)}" alt="" data-alt="${esc(name)}" loading="lazy">` : esc(name);
 
+const drawn = title => `/api/placeholder?title=${encodeURIComponent(title)}`;  // the same cover Steam gets
+const cover = (g, url) => `<div class="cover"><img src="${esc(url || drawn(g.title))}" alt="" data-title="${esc(g.title)}" data-alt="${esc(initials(g.title))}" loading="lazy"${url ? '' : ' class="drawn"'}></div>`;
 const initials = title => title.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 const jobFor = key => S.jobs.find(j => j.key === key && (j.state === 'waiting' || j.state === 'running'));
 
 const from = (g, more = '') => `<div class="muted small from"><i style="--c:${COLORS[g.store] || 'var(--accent)'}"></i>${esc(store(g.store)?.short || 'Added by you')}${more}</div>`;
 function installedCard(g) {
   return `<article class="game">
-    <div class="cover">${img(g.art.cover || g.art.header, initials(g.title))}</div>
+    ${cover(g, g.art.cover || g.art.header)}
     <div class="game-info">
       <div class="name" title="${esc(g.title)}">${esc(g.title)}</div>
       ${from(g, g.umu_id ? '' : ' · No match')}
@@ -411,7 +413,7 @@ function ownedCard(g) {
     ? `<button class="btn" data-act="runClient" data-id="${esc(g.store)}" data-game="${esc(g.id)}">Open in ${esc(s.short)}</button>`
     : `<button class="btn" data-act="install" data-store="${esc(g.store)}" data-id="${esc(g.id)}" data-title="${esc(g.title)}" data-key="${esc(g.key)}" ${job ? 'disabled' : ''}>${job ? jobLabel(job) : 'Install'}</button>`;
   return `<article class="game owned">
-    <div class="cover">${img(g.image, initials(g.title))}</div>
+    ${cover(g, g.image)}
     <div class="game-info"><div class="name" title="${esc(g.title)}">${esc(g.title)}</div>
       ${from(g)}<div class="bar">${button.replace('class="btn"', 'class="btn" style="flex:1"')}</div></div></article>`;
 }
@@ -870,7 +872,12 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') document.querySelectorAll('.menu[open]').forEach(m => { m.open = false; m.querySelector('summary').focus(); });
 });
-document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.replaceWith(e.target.dataset.alt || ''); }, true);
+document.addEventListener('error', e => {
+  const t = e.target;
+  if (t.tagName !== 'IMG') return;
+  if (t.dataset.title && !t.classList.contains('drawn')) { t.classList.add('drawn'); t.src = drawn(t.dataset.title); }
+  else t.replaceWith(t.dataset.alt || '');
+}, true);
 $('search').addEventListener('input', renderGames);
 $('sort').addEventListener('change', renderGames);
 $('inst-store').addEventListener('change', () => { $('id-help').textContent = ID_HELP[$('inst-store').value] || ''; });

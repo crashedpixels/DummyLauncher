@@ -214,16 +214,27 @@ ART_SIZES = {"p": (600, 900), "": (920, 430), "_hero": (1920, 620), "_logo": (64
 ART_KINDS = {"p": "cover", "": "header", "_hero": "hero", "_logo": "logo", "_icon": "icon"}
 
 
+def draw_art(slot: str, title: str, is_app: bool = False) -> Optional[bytes]:
+    """The full design, or None if Qt isn't there to draw it."""
+    try:
+        import dummylauncher_artwork as artwork
+    except ImportError:
+        return None  # run from source without Qt
+    return artwork.draw(slot, ART_SIZES[slot], title, is_app) if artwork.available() else None
+
+
+def drawn_cover(title: str) -> Optional[bytes]:
+    """The placeholder cover, for DummyLauncher's own library."""
+    return draw_art("p", title)
+
+
 def make_placeholder(slot: str, title: str, is_app: bool = False) -> bytes:
     """PNG for one of Steam's art slots."""
     if slot == "_icon" and is_app:
         return tag_png(app_icon(), DESIGN_TAG)
-    try:
-        import dummylauncher_artwork as artwork
-        if artwork.available():
-            return tag_png(artwork.draw(slot, ART_SIZES[slot], title, is_app), DESIGN_TAG)
-    except ImportError:
-        pass  # run from source without Qt
+    drawn = draw_art(slot, title, is_app)
+    if drawn:
+        return tag_png(drawn, DESIGN_TAG)
     w, h = ART_SIZES[slot]
     ground, shape = ((17, 18, 20), (242, 194, 27)) if is_app else ((36, 39, 44), (80, 86, 92))
     canvas = Canvas(w, h, ground, ground, transparent=slot == "_logo")

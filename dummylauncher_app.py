@@ -792,11 +792,11 @@ class DummyLauncherHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:  # quiet stdout
         return
 
-    def _send(self, raw: bytes, ctype: str, status: int = 200) -> None:
+    def _send(self, raw: bytes, ctype: str, status: int = 200, cache: str = "no-store") -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -857,6 +857,13 @@ class DummyLauncherHandler(BaseHTTPRequestHandler):
             self._send(APP_HTML.replace("__TOKEN__", self.server.token).encode("utf-8"), "text/html; charset=utf-8")
         elif path.startswith("/api/art/"):
             self._send_art(path)
+        elif path == "/api/placeholder":
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            image = steam.drawn_cover(query.get("title", [""])[0][:200])
+            if image:
+                self._send(image, "image/png", cache="max-age=86400")
+            else:
+                self._send_json({"error": "Not found"}, 404)
         else:
             self._run(GET_ROUTES.get(path), read_body=False)
 
