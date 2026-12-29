@@ -161,33 +161,17 @@ if [[ "${APPDIR_ONLY:-0}" == "1" ]]; then
   exit 0
 fi
 
-# Locate or download appimagetool
-APPIMAGETOOL="$(command -v appimagetool || true)"
-if [[ -z "${APPIMAGETOOL}" ]]; then
-  APPIMAGETOOL="${BUILD_DIR}/appimagetool-${ARCH}.AppImage"
-  if [[ ! -f "${APPIMAGETOOL}" ]]; then
-    URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
-    echo "==> Downloading appimagetool from ${URL} ..."
-    if command -v curl >/dev/null 2>&1; then
-      curl -fL "${URL}" -o "${APPIMAGETOOL}.part"
-    elif command -v wget >/dev/null 2>&1; then
-      wget -O "${APPIMAGETOOL}.part" "${URL}"
-    else
-      echo "Error: Neither curl nor wget found to download appimagetool." >&2
-      exit 1
-    fi
-    mv "${APPIMAGETOOL}.part" "${APPIMAGETOOL}"
-    chmod +x "${APPIMAGETOOL}"
-  fi
-fi
+# The tool that packs it, and the small program that every AppImage starts with
+get "appimagetool-1.9.1.AppImage" ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 \
+  "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+get "runtime-20251108" 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d \
+  "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+APPIMAGETOOL="${BUILD_DIR}/appimagetool-1.9.1.AppImage"
+chmod +x "${APPIMAGETOOL}"
 
 echo "==> Building ${OUT_APPIMAGE} ..."
-# Use --appimage-extract-and-run when FUSE isn't available inside containers/build hosts
-if [[ "${APPIMAGETOOL}" == *.AppImage ]]; then
-  ARCH="${ARCH}" "${APPIMAGETOOL}" --appimage-extract-and-run "${APPDIR}" "${OUT_APPIMAGE}"
-else
-  ARCH="${ARCH}" "${APPIMAGETOOL}" "${APPDIR}" "${OUT_APPIMAGE}"
-fi
+# --appimage-extract-and-run: FUSE isn't available inside containers and build hosts
+ARCH="${ARCH}" "${APPIMAGETOOL}" --appimage-extract-and-run --runtime-file "${BUILD_DIR}/runtime-20251108" "${APPDIR}" "${OUT_APPIMAGE}"
 
 chmod +x "${OUT_APPIMAGE}"
 echo "==> Done! Run: ${OUT_APPIMAGE}"
