@@ -20,7 +20,9 @@ The screenshots use sample games with placeholder art.
 - `dummylauncher_mods.py` — installs mod loaders and mods.
 - `dummylauncher_saves.py` — backs up and restores saves.
 - `dummylauncher_jobs.py` — the download queue.
+- `dummylauncher_backup.py` — saves your settings to a file and loads them.
 - `dummylauncher_ui.py` — the web page, in the colors of SteamOS's Vapor theme.
+- `dummylauncher_pad.py` — using that page with a controller.
 - `build_appimage.sh` — builds `DummyLauncher-x86_64.AppImage`.
 - `tests/` — offline tests.
 
@@ -46,6 +48,22 @@ python3 dummylauncher.py launch none:Portal --dry-run
 python3 dummylauncher.py launch none:Portal -- -windowed     # game arguments go after --
 python3 dummylauncher.py override none MyGame umu-starcitizen
 ```
+
+## With a controller
+Works in Steam's Game Mode and on the desktop. Move with the D-pad or left stick, scroll with the right stick.
+
+| Button | What it does |
+|---|---|
+| A | Chooses. On a game: plays or installs it. On a list of choices: goes to the next one |
+| B | Goes back, and leaves a store's website |
+| X | Opens the menu of the game you're on |
+| Y | Goes to the search box. In Game Mode, Steam + X opens the keyboard |
+| LB, RB | Switch between Library, Setup and Settings |
+
+DummyLauncher ignores the controller while a game runs. The stores' own websites and sign-in pages still need a mouse, trackpad or touchscreen.
+
+## Backup
+**Settings > Backup** saves your settings, game matches and library list to a file, and loads them again. Loading adds the games that are on this computer and leaves the ones already in your library alone. Sign-ins, the SteamGridDB key, saves and mods aren't in the file.
 
 ## DummyController
 With [DummyController](https://github.com/crashedpixels/DummyPSC) open, each game can use its own controller settings: choose **⋯ → Controller settings** on the game to show it a PlayStation or Xbox controller, or to set a lightbar color. They're set before the game starts and put back when it ends, unless you changed them yourself meanwhile. DummyPSC must use its normal port, 8741.

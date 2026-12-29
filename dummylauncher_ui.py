@@ -5,6 +5,8 @@ Colours come from Valve's "Vapor" theme for SteamOS desktop mode (Vapor.colors),
 Vapor is blue.
 """
 
+from dummylauncher_pad import PAD_CSS, PAD_HELP, PAD_JS
+
 APP_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -119,6 +121,7 @@ APP_HTML = r"""<!DOCTYPE html>
   #toast { position: fixed; right: 22px; bottom: 22px; max-width: 440px; padding: 12px 16px; background: var(--raised); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.5); z-index: 10; }
   body.browsing #toast { left: 12px; right: 12px; bottom: 12px; }
   #toast.bad { border-left-color: var(--bad); }
+__PAD_CSS__
   @media (max-width: 760px) {
     body:not(.browsing) { display: block; } body:not(.browsing) aside { width: auto; height: auto; position: static; }
     body:not(.browsing) nav { display: flex; flex-wrap: wrap; } body:not(.browsing) nav button { width: auto; } body:not(.browsing) .foot { display: flex; margin-top: 10px; }
@@ -240,6 +243,10 @@ APP_HTML = r"""<!DOCTYPE html>
       <label class="field">SteamGridDB key <small>(optional; art works without it)</small><input id="cfg-sgdb" type="password" autocomplete="off"></label>
       <div class="wide"><button class="btn primary" data-act="saveSettings">Save</button></div>
     </div>
+    <div class="panel"><h2>Backup</h2>
+      <p class="muted" style="margin-bottom:14px">Your settings, game matches and library list as a file. Games, saves, sign-ins and the SteamGridDB key aren't in it.</p>
+      <div class="bar"><button class="btn" data-act="exportSettings">Save to a file…</button><button class="btn" data-act="importSettings">Load from a file…</button></div>
+    </div>
     <div class="panel"><h2>Tools</h2><table id="tools"></table></div>
     <div class="panel"><h2>Proton versions found</h2><table id="protons"></table></div>
     <div class="panel"><h2>Game fixes list</h2>
@@ -302,6 +309,7 @@ APP_HTML = r"""<!DOCTYPE html>
   <p>Quitting stops it. You can continue it later by installing it again.</p>
   <form method="dialog" class="bar"><button class="btn">Cancel</button><button class="btn danger" value="yes">Quit anyway</button></form>
 </dialog>
+__PAD_HELP__
 <div id="toast" role="status" hidden></div>
 
 <script>
@@ -585,6 +593,7 @@ async function openFolder(path) {
       + r.folders.map(n => `<button class="plain" data-act="folder" data-path="${esc(join(n))}">${esc(n)}/</button>`).join('')
       + (picker.pick === 'folder' ? '' : r.files.map(n => `<button class="plain exe" data-act="file" data-path="${esc(join(n))}">${esc(n)}</button>`).join(''));
     $('files').scrollTop = 0;
+    if (document.body.classList.contains('pad')) padFocus($('files').querySelector('button'));
   } catch (e) { toast(e.message, true); if (picker && !picker.path && path) openFolder(''); }
 }
 function finishPick(path) { const p = picker; picker = null; $('file-dialog').close(); p?.resolve(path); }
@@ -680,7 +689,10 @@ async function install(store, app_id, title) {  // false if cancelled
 $('install-backups').addEventListener('change', e => { $('install-keep-row').hidden = !e.target.checked; });
 
 const ACTIONS = {
-  play: async d => toast((await api('/api/games/launch', { key: d.key })).message),
+  play: async d => {
+    PAD.game = true; PAD.sure = Date.now() + 15000;  // the controller belongs to the game now
+    try { toast((await api('/api/games/launch', { key: d.key })).message); } catch (e) { PAD.game = false; PAD.sure = 0; throw e; }
+  },
   getArt: async d => { toast('Looking for art…'); const r = await getArt(d.key); toast(r.message, !!r.problem); },
   getAllArt: async () => {
     toast('Looking for art…');
@@ -805,6 +817,7 @@ const ACTIONS = {
   openStore: d => openStore(d.id),
   download: d => openStore(d.id, 'download'),
   runClient: async d => {
+    PAD.game = true; PAD.sure = Date.now() + 5000;
     const r = await api('/api/storefronts/launch-client', { id: d.id, game_id: d.game || '' });
     if (r.job) { show('library'); toast(`Setting up the ${store(d.id).short} app first. Open the game again when it's done.`); await pollJobs(); } else toast(r.message);
   },
@@ -848,6 +861,17 @@ const ACTIONS = {
       + (weak.length ? `<h2>Probably a different game</h2><p class="muted" style="margin:-6px 0 12px">DummyLauncher won't use these unless you choose one.</p>${list(weak)}` : '');
   },
   useMatch: async d => toast((await api('/api/override', { store: d.store, title: d.title, game_id: d.id })).message),
+  exportSettings: async () => {
+    const folder = await pickFile('Choose where to save it', 'folder', '~/Documents');
+    if (folder) toast((await api('/api/settings/export', { folder })).message);
+  },
+  importSettings: async () => {
+    const file = await pickFile('Choose a DummyLauncher settings file', 'file', '~/Documents', 'settings');
+    if (!file) return;
+    const r = await api('/api/settings/import', { file });
+    await Promise.all([loadGames(), loadSetup()]);
+    toast(r.message);
+  },
   updateDb: async () => { toast('Updating…'); const r = await api('/api/umu-db/update', {}); await loadSetup(); toast(`Updated. ${r.entries} entries.`); },
   saveSettings: async () => {
     await api('/api/config', {
@@ -891,6 +915,7 @@ async function pollExits() {
     const r = await api('/api/exits');
     if (lastExit !== null) for (const e of r.exits) if (e.id > lastExit && e.code) toast(`${e.name} stopped with an error (code ${e.code}). ${e.hint}`, true);
     lastExit = r.last_id;
+    if (Date.now() > PAD.sure) PAD.game = r.playing;
   } catch (e) { /* restarting or stopped */ }
 }
 // Pick up changes made in other windows, such as an installer downloaded from a store's website.
@@ -899,6 +924,7 @@ addEventListener('focus', async () => {
   try { await loadStores(); } catch (e) { /* the next action will show it */ }
 });
 
+__PAD_JS__
 run(async () => {
   await loadStores(); await Promise.all([loadGames(), loadSetup()]); await pollJobs();
   const old = Date.now() / 1000 - 12 * 3600;
@@ -909,4 +935,4 @@ setInterval(pollExits, 4000);
 </script>
 </body>
 </html>
-"""
+""".replace("__PAD_CSS__", PAD_CSS).replace("__PAD_HELP__", PAD_HELP).replace("__PAD_JS__", PAD_JS)
