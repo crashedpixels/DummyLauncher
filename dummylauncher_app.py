@@ -28,6 +28,7 @@ from typing import Callable, Dict, List, Optional
 
 import dummylauncher_accounts as accounts
 import dummylauncher_art as art
+import dummylauncher_backup as backup
 import dummylauncher_controller as controller
 import dummylauncher_core as core
 import dummylauncher_downloads as downloads
@@ -180,6 +181,7 @@ STOREFRONT_MAP = {s["id"]: s for s in STOREFRONTS}
 
 EARLY_EXIT_SECONDS = 2.5
 _exit_ids = itertools.count(1)
+_started: "deque[subprocess.Popen]" = deque(maxlen=50)  # games and stores' apps opened from here
 _exits: "deque[Dict]" = deque(maxlen=50)
 
 
@@ -208,6 +210,7 @@ def start_logged(run: core.RunSpec, key: str, name: str, is_game: bool = True) -
             run.cmd, env=run.env, cwd=run.cwd, stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
         )
+    _started.append(proc)
     try:
         code = proc.wait(timeout=EARLY_EXIT_SECONDS)
     except subprocess.TimeoutExpired:
@@ -367,6 +370,14 @@ def api_set_config(body: Dict) -> Dict:
     return {"ok": True}
 
 
+def api_export(body: Dict) -> Dict:
+    return {"ok": True, "message": f"Saved as {backup.export(Path(text(body, 'folder')).expanduser())}."}
+
+
+def api_import(body: Dict) -> Dict:
+    return {"ok": True, "message": backup.load(Path(text(body, "file")).expanduser())}
+
+
 def api_status(body: Dict) -> Dict:
     cfg = core.load_config()
     steam_path = core.find_steam_path(cfg.get("steam_path"))
@@ -382,7 +393,7 @@ def api_status(body: Dict) -> Dict:
 
 def api_exits(body: Dict) -> Dict:
     exits = list(_exits)
-    return {"exits": exits, "last_id": max((e["id"] for e in exits), default=0)}
+    return {"exits": exits, "last_id": max((e["id"] for e in exits), default=0), "playing": core.anything_running() or any(p.poll() is None for p in _started)}
 
 
 def api_update_umu_db(body: Dict) -> Dict:
@@ -452,7 +463,7 @@ def api_browse(body: Dict) -> Dict:
     while not folder.is_dir():  # a file, or something that no longer exists
         folder = folder.parent
     show_hidden = bool(body.get("hidden"))
-    wanted = mods.MOD_FILES if text(body, "kind") == "mods" else (".exe", ".msi")
+    wanted = {"mods": mods.MOD_FILES, "settings": (".json",)}.get(text(body, "kind"), (".exe", ".msi"))
     folders, files = [], []
     try:
         children = sorted(folder.iterdir(), key=lambda p: p.name.casefold())
@@ -734,6 +745,8 @@ GET_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
 }
 POST_ROUTES: Dict[str, Callable[[Dict], Dict]] = {
     "/api/config": api_set_config,
+    "/api/settings/export": api_export,
+    "/api/settings/import": api_import,
     "/api/umu-db/update": api_update_umu_db,
     "/api/match": api_match,
     "/api/override": api_override,

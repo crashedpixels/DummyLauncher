@@ -1224,14 +1224,23 @@ def process_start(pid: int) -> Optional[int]:
         return None
 
 
+def is_live(marker: Path) -> bool:
+    """Whether the launcher that wrote this file in RUNNING_DIR still runs its game."""
+    data = load_json(marker, None)
+    return isinstance(data, dict) and data.get("started") is not None and process_start(data.get("pid", 0)) == data["started"]
+
+
+def anything_running() -> bool:
+    return any(is_live(marker) for marker in RUNNING_DIR.glob("*.json"))
+
+
 @contextlib.contextmanager
 def mark_running(entry: GameEntry) -> Iterator[None]:
     """Tell other apps (DummyDeck) that a game runs. A killed launcher leaves its file, so check its process too."""
     path = RUNNING_DIR / f"{os.getpid()}.json"
     try:
         for old in RUNNING_DIR.glob("*.json"):
-            data = load_json(old, None)
-            if not isinstance(data, dict) or process_start(data.get("pid", 0)) != data.get("started"):
+            if not is_live(old):
                 old.unlink(missing_ok=True)
         save_json(path, {"key": entry.key, "pid": os.getpid(), "started": process_start(os.getpid())})
     except OSError as exc:

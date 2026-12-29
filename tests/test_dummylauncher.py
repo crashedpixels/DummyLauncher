@@ -1753,7 +1753,69 @@ user.mkdir(parents=True)
         self.assertTrue(core.load_library()[key].backups["on"])  # adding it again keeps this
 
 
+class BackupTests(Base):
+    def setUp(self):
+        super().setUp()
+        import dummylauncher_backup
+        self.backup = dummylauncher_backup
+
+    def game(self, name="Portal", root="Games", **more):
+        folder = HOME / root / name
+        write(folder / "game.exe")
+        entry = core.GameEntry(f"none:{name}", "none", name, name, str(folder), str(folder / "game.exe"), str(HOME / "pfx" / name), **more)
+        with core.edit_library() as library:
+            library[entry.key] = entry
+        return entry
+
+    def test_there_and_back(self):
+        core.update_config({"install_root": str(HOME / "Games"), "steamgriddb_api_key": "sgdb-secret", "post_install_hook": "touch /x"})
+        core.save_override("none", None, "Portal", "umu-400")
+        kept = self.game(controller={"output_mode": "xbox"}, installed_here=True, launch_args=["-windowed"], extra_env={"A": "env-secret"})
+        self.game("Elsewhere", root="Other", installed_here=True)
+        gone = self.game("Gone")
+        path = self.backup.export(HOME / "Documents")
+        for secret in ("sgdb-secret", "touch /x", "env-secret"):
+            self.assertNotIn(secret, path.read_text())
+        shutil.rmtree(gone.install_dir)
+        core.save_user_json(core.LIBRARY_PATH, {})
+        core.save_user_json(core.OVERRIDES_PATH, {"title:other": 5})
+        core.save_user_json(core.CONFIG_PATH, {"steamgriddb_api_key": "mine"})
+        message = self.backup.load(path)
+        self.assertIn("Added 2 games", message)
+        self.assertIn("1 game is not on this computer", message)
+        library = core.load_library()
+        self.assertEqual(set(library), {"none:Portal", "none:Elsewhere"})
+        self.assertEqual((library[kept.key].controller, library[kept.key].launch_args, library[kept.key].installed_here), ({"output_mode": "xbox"}, ["-windowed"], True))
+        self.assertFalse(library["none:Elsewhere"].installed_here)  # so that it can't be deleted from here
+        self.assertEqual(len(core.load_user_json(core.OVERRIDES_PATH)), 2)
+        self.assertEqual((core.load_config()["install_root"], core.load_config()["steamgriddb_api_key"]), (str(HOME / "Games"), "mine"))
+
+    def test_odd_files(self):
+        path = write(HOME / "x.json", "{broken")
+        for content in ("{broken", "[]", '{"app": "DummyDeck"}'):
+            path.write_text(content)
+            with self.assertRaises(RuntimeError):
+                self.backup.load(path)
+        path.write_text(json.dumps({"app": "DummyLauncher", "settings": {"post_install_hook": "x", "install_root": 5}, "matches": [], "games": {
+            "a": 1, "b": {"key": "b"}, "c": {"key": "other"}}}))
+        self.backup.load(path)
+        self.assertFalse(core.load_config()["post_install_hook"])
+        self.assertEqual(core.load_library(), {})
+
+
 class PageTest(Base):
+    def test_the_page_knows_when_a_game_runs(self):  # it ignores the controller then
+        self.assertFalse(app.api_exits({})["playing"])
+        entry = core.GameEntry("none:Portal", "none", "Portal", "Portal", "/x", "/x/a.exe", "/p")
+        with core.mark_running(entry):
+            self.assertTrue(app.api_exits({})["playing"])
+        self.assertFalse(app.api_exits({})["playing"])
+        write(core.RUNNING_DIR / "1.json", json.dumps({"key": "a", "pid": 999999999, "started": None}))
+        self.assertFalse(app.api_exits({})["playing"])
+
+    def test_everything_is_filled_in(self):
+        self.assertEqual(re.findall(r"__PAD_\w+__", app.APP_HTML), [])
+
     def test_browse(self):
         for name in ("sub/x", "game.EXE", "setup.msi", "notes.txt", ".hidden/x"):
             write(HOME / "pick" / name)
